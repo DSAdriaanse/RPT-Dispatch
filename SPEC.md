@@ -6,6 +6,7 @@ Build a native, open-source AllStarLink client for Windows, macOS and Linux that
 
 - **Stack:** Rust core, GPL license, native desktop app, no web version.
 - **Server:** ASL3, starting with nodes 401–408 and 451–454 on `your.server.example`, UDP 4569.
+- **Access:** each user has one password per server, which opens all nodes on that server. The app stores one login per server.
 - **Out of scope for version 1:** mobile apps, QR setup, Web Transceiver mode, Node Mode and EchoLink.
 
 ## Features and acceptance criteria
@@ -61,7 +62,7 @@ A low tone that tells the operator the press was refused.
 - **Disconnected:** always denies when the selected node has no live connection.
 - **Busy:** denies while the node is receiving someone else. This lockout is set per node, on by default, so it can be turned off where break-in is needed.
 - **Behavior:** nothing is sent (no key, MDC or audio). A continuous low tone plays locally while PTT is held, with pitch tuned by ear. Release and press again to retry.
-- **Protocol check:** phase 1 must confirm how the app can tell that a node is busy.
+- **Protocol check:** app_rpt source shows the node sends radio key to the client while receiving. Confirm it on a live node.
 - **Done when:** a press while disconnected or locked out sounds the tone and the node never keys.
 
 ### PTT and DTMF signaling
