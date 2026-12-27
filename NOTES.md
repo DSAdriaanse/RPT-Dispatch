@@ -28,7 +28,9 @@
 
 ## Busy detection results (node 408)
 - `--explicit-key` (number "0", name "0<user>") works: the node sends RADIO_KEY.
-- The key stayed on about 3.8 s after the owner unkeyed, through the courtesy
-  tone, so it follows the transmitter. Likely cause (from source, untested):
-  `guilinkdefault` defaults to on. Try `guilinkdefault = 0` in rpt.conf.
+- By default the key stayed on about 3.8 s after the owner unkeyed, through the
+  courtesy tone, so it follows the transmitter.
+- With `guilinkdefault = 0` (tested by the owner, 2026-12-27) the node unkeyed
+  as soon as the voice ended and sent no courtesy tone audio. The app should
+  then play its own courtesy tone.
 - Transmit in explicit-key mode is not yet tested on a live node.
