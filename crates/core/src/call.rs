@@ -309,7 +309,11 @@ impl Call {
                     self.state = State::Up;
                     self.events.push_back(Event::Answered);
                     if self.cfg.explicit_key {
-                        // The node only accepts this in the first 2 s.
+                        // Audio is continuous on such a link, so never infer
+                        // traffic from it.
+                        self.sends_radio_key = true;
+                        // Ask for the state to be repeated. Accepted only in
+                        // the first 2 s.
                         let text = format!("{NEWKEY}\0").into_bytes();
                         self.send(wire::TEXT, 0, text, now);
                     }
@@ -333,9 +337,6 @@ impl Call {
             (wire::TEXT, _) => {
                 let text = String::from_utf8_lossy(&f.body).trim_end_matches('\0').to_string();
                 if self.cfg.explicit_key && text == NEWKEY {
-                    // Agreed: from here RADIO_KEY alone decides who is busy.
-                    self.sends_radio_key = true;
-                    self.last_voice = None;
                     self.set_busy(false);
                 }
                 self.events.push_back(Event::Text(text));
@@ -384,8 +385,16 @@ impl Call {
             wire::push_ie(&mut b, ie::CALLED_CONTEXT, context.as_bytes());
         }
         wire::push_ie(&mut b, ie::USERNAME, self.cfg.username.as_bytes());
-        wire::push_ie(&mut b, ie::CALLING_NUMBER, self.cfg.username.as_bytes());
-        wire::push_ie(&mut b, ie::CALLING_NAME, self.cfg.username.as_bytes());
+        let (number, name) = if self.cfg.explicit_key {
+            // app_rpt names a caller numbered "0" after its caller ID name (8
+            // characters at most). A leading 0 there lets the link use
+            // RADIO_KEY; a name starting with a letter is keyed by audio only.
+            ("0".to_string(), format!("0{}", self.cfg.username).chars().take(8).collect())
+        } else {
+            (self.cfg.username.clone(), self.cfg.username.clone())
+        };
+        wire::push_ie(&mut b, ie::CALLING_NUMBER, number.as_bytes());
+        wire::push_ie(&mut b, ie::CALLING_NAME, name.as_bytes());
         wire::push_ie(&mut b, ie::FORMAT, &wire::FORMAT_ULAW.to_be_bytes());
         wire::push_ie(&mut b, ie::CAPABILITY, &wire::FORMAT_ULAW.to_be_bytes());
         wire::push_ie(&mut b, ie::CALLTOKEN, token);

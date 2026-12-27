@@ -110,6 +110,10 @@ fn explicit_keying_is_requested_repeated_and_trusted() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     let mut c = Call::new(Config { explicit_key: true, ..cfg() }, 1, start);
+    let out = sent(&mut c);
+    let Packet::Full(new) = &out[0] else { panic!() };
+    assert_eq!(wire::find_ie(&new.body, ie::CALLING_NUMBER), Some(&b"0"[..]));
+    assert_eq!(wire::find_ie(&new.body, ie::CALLING_NAME), Some(&b"0u"[..]));
     c.handle_datagram(&server(0, 1, wire::IAX, iax::ACCEPT, vec![]), start);
     sent(&mut c);
     c.handle_datagram(&server(1, 1, wire::CONTROL, control::ANSWER, vec![]), start);

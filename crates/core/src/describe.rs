@@ -28,6 +28,7 @@ fn full(f: &Full) -> String {
         wire::CONTROL => ("CONTROL", control_name(f.subclass)),
         wire::IAX => ("IAX", iax_name(f.subclass)),
         wire::TEXT => ("TEXT", f.subclass.to_string()),
+        10 => ("COMFORT_NOISE", f.subclass.to_string()),
         other => ("TYPE", format!("{other}/{}", f.subclass)),
     };
     let mut line = format!(
