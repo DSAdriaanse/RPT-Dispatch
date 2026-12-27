@@ -18,6 +18,7 @@ pub struct Settings {
     pub speaker: Option<String>,
     pub volume: f32,
     pub high_contrast: bool,
+    pub always_on_top: bool,
     pub diagnostic_log: bool,
     pub nodes: BTreeMap<String, NodeSettings>,
 }
@@ -44,6 +45,7 @@ impl Default for Settings {
             speaker: None,
             volume: 1.0,
             high_contrast: false,
+            always_on_top: false,
             diagnostic_log: false,
             nodes: BTreeMap::new(),
         }

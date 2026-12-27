@@ -78,6 +78,7 @@ impl App {
         let (settings, warning) = Settings::load();
         theme::fonts(ctx);
         theme::apply(ctx, settings.high_contrast);
+        set_on_top(ctx, settings.always_on_top);
         let (mics, speakers) = audio::devices();
         let password = match settings.remember_password && !settings.host.is_empty() {
             true => keychain(&settings).and_then(|e| e.get_password()).unwrap_or_default(),
@@ -397,7 +398,7 @@ impl App {
             for (tab, name) in [
                 (Tab::Connection, "Login"),
                 (Tab::Dtmf, "DTMF"),
-                (Tab::Audio, "Audio"),
+                (Tab::Audio, "Setup"),
                 (Tab::Node, "Node"),
                 (Tab::Log, "Log"),
             ] {
@@ -447,17 +448,22 @@ impl App {
                 let wide = 240.0;
                 let field = |text| egui::TextEdit::singleline(text).desired_width(wide);
                 ui.label("Server");
-                left_identity |= ui.add(field(&mut self.settings.host)).lost_focus();
+                let box_ = ui.add(field(&mut self.settings.host));
+                paste_menu(&box_);
+                left_identity |= box_.lost_focus();
                 ui.end_row();
                 ui.label("Port");
                 let port = ui.add(egui::DragValue::new(&mut self.settings.port).range(1..=65535));
                 left_identity |= port.lost_focus() || port.drag_stopped();
                 ui.end_row();
                 ui.label("Username");
-                left_identity |= ui.add(field(&mut self.settings.user)).lost_focus();
+                let box_ = ui.add(field(&mut self.settings.user));
+                paste_menu(&box_);
+                left_identity |= box_.lost_focus();
                 ui.end_row();
                 ui.label("Password");
                 let password = ui.add(field(&mut self.password).password(true));
+                paste_menu(&password);
                 submit = password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.end_row();
                 ui.label("Node number");
@@ -520,6 +526,11 @@ impl App {
     fn audio(&mut self, ui: &mut egui::Ui) {
         let idle = self.session.is_none();
         let mut dirty = false;
+        if ui.checkbox(&mut self.settings.always_on_top, "Always on top").changed() {
+            set_on_top(ui.ctx(), self.settings.always_on_top);
+            dirty = true;
+        }
+        ui.separator();
         ui.add_enabled_ui(idle, |ui| {
             dirty |= device_box(ui, "Microphone", &mut self.settings.mic, &self.mics);
             dirty |= device_box(ui, "Speaker", &mut self.settings.speaker, &self.speakers);
@@ -608,6 +619,23 @@ fn icon(ui: &mut egui::Ui, p: &Palette) {
         painter.line_segment([x(6.0) - egui::vec2(0.0, 4.0), x(8.0)], line);
         painter.line_segment([x(8.0), x(6.0) + egui::vec2(0.0, 4.0)], line);
     }
+}
+
+/// Not every desktop honors this; Linux under Wayland does not.
+fn set_on_top(ctx: &egui::Context, on: bool) {
+    let level = if on { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+}
+
+/// Right-click to paste, as well as Ctrl+V (Cmd+V on a Mac).
+fn paste_menu(field: &egui::Response) {
+    field.context_menu(|ui| {
+        if ui.button("Paste").clicked() {
+            field.request_focus();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            ui.close();
+        }
+    });
 }
 
 /// Returns `true` when the choice changes.

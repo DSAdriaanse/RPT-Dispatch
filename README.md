@@ -10,6 +10,7 @@ A native, open-source AllStarLink client that connects directly over IAX2.
 
 Enter the server, username, password and node number, then Connect. Hold the talk
 button with the mouse or a finger to transmit. Use a headset.
+Always on top is on the Setup tab.
 
 The password is kept in the system keychain if you ask for that, never in the
 settings file. The Log tab can write a diagnostic file, next to the settings.
