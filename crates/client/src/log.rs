@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, LineWriter, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use asld_core::{describe, ulaw};
@@ -15,7 +16,7 @@ pub struct Log {
 }
 
 impl Log {
-    pub fn open(path: Option<&str>) -> io::Result<Self> {
+    pub fn open(path: Option<&Path>) -> io::Result<Self> {
         let file = path.map(File::create).transpose()?.map(LineWriter::new);
         let now = Instant::now();
         Ok(Log { file, start: now, audio: None, last_audio: now })

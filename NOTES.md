@@ -19,12 +19,16 @@
 - Against a local Asterisk 20 (no app_rpt): call token, MD5 login, key/unkey
   frames, audio echo, DTMF echo, ping, hangup, wrong password, unknown number.
 
-## Not yet tested
-- Busy detection on a live node.
-- Audio on Linux and macOS.
-
-## Next
-- Owner tests on node 401: connect, hear traffic, key, speak, DTMF, busy message.
+## Phase 2 (desktop app)
+- egui with the glow renderer. `crates/client` holds the socket, audio, the
+  push-to-talk gate and the log, shared with the command line.
+- Every PTT source goes through `gate.rs`. Lost connection, time-out or an
+  unconfirmed hold unkeys until a fresh press.
+- Explicit keying is the default. A dropped call is retried with backoff.
+- Layout is fixed: controls grey out, they do not appear or disappear.
+- Dark theme follows the Priority Watch console; high contrast is a light theme.
+- Checked on Linux, on a virtual screen, against a local Asterisk. Not yet
+  checked: real audio devices, the Windows and macOS keychains, a live node.
 
 ## Busy detection results (node 408)
 - `--explicit-key` (number "0", name "0<user>") works: the node sends RADIO_KEY.
@@ -33,4 +37,4 @@
 - With `guilinkdefault = 0` (tested by the owner, 2026-12-27) the node unkeyed
   as soon as the voice ended and sent no courtesy tone audio. The app should
   then play its own courtesy tone.
-- Transmit in explicit-key mode is not yet tested on a live node.
+- Transmit and a long key hold work in explicit-key mode (owner, 2026-12-27).

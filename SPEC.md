@@ -114,7 +114,9 @@ Proposed direction: a calm modern dispatch console, where the screen stays quiet
 - **Modes:** dark (default) and high contrast.
 - **Layout:** a grid of node tiles with large numbers and names, and one obvious transmit banner.
 - **Color means state only:** green receiving, red transmitting, amber scan or warning, grey disconnected.
-- **High contrast:** black background, white text, heavy borders, no subtle greys or gradients.
+- **High contrast:** a light theme: white background, black text, heavy black borders, strong state colors.
+- **Style:** follows the Priority Watch console: slate background, rounded cards, a tinted status card.
+- **Constant layout:** elements keep their places. Controls grey out instead of appearing or disappearing.
 - **Done when:** every state is also shown by a word or icon, so it reads without color, in both modes.
 
 ## Links and hosted configuration

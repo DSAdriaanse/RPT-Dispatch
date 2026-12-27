@@ -1,0 +1,13 @@
+[package]
+name = "asld-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["audio"]
+audio = ["dep:cpal"]
+
+[dependencies]
+asld-core = { path = "../core" }
+cpal = { version = "0.15", optional = true }

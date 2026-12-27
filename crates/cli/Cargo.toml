@@ -6,9 +6,8 @@ license.workspace = true
 
 [features]
 default = ["audio"]
-audio = ["dep:cpal"]
+audio = ["asld-client/audio"]
 
 [dependencies]
-asld-core = { path = "../core" }
-cpal = { version = "0.15", optional = true }
+asld-client = { path = "../client", default-features = false }
 rpassword = "7"
