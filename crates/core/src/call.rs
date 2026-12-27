@@ -9,6 +9,8 @@ const RETRY_FIRST: Duration = Duration::from_millis(500);
 const RETRY_LIMIT: u32 = 6;
 const PING_EVERY: Duration = Duration::from_secs(10);
 const DEAD_AFTER: Duration = Duration::from_secs(30);
+/// A gap this long in received audio means the node has stopped sending.
+const VOICE_GAP: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -27,6 +29,7 @@ pub enum Event {
     /// Received mu-law audio.
     Voice(Vec<u8>),
     /// The node started (`true`) or stopped sending someone else's audio.
+    /// Reported only when it changes.
     RemoteKeyed(bool),
     Text(String),
     Dtmf(char),
@@ -63,6 +66,10 @@ pub struct Call {
     last_ts: u32,
     /// Timestamp of the last audio frame sent; `None` forces a full frame.
     voice_ts: Option<u32>,
+    busy: bool,
+    /// Once the node has sent RADIO_KEY, it alone decides `busy`.
+    sends_radio_key: bool,
+    last_voice: Option<Instant>,
 }
 
 impl Call {
@@ -84,6 +91,9 @@ impl Call {
             keyed: false,
             last_ts: 0,
             voice_ts: None,
+            busy: false,
+            sends_radio_key: false,
+            last_voice: None,
         };
         call.send_new(&[], now);
         call
@@ -173,6 +183,10 @@ impl Call {
         if now.duration_since(self.last_heard) > DEAD_AFTER {
             return self.end("no response from server");
         }
+        if !self.sends_radio_key && self.last_voice.is_some_and(|t| now.duration_since(t) > VOICE_GAP) {
+            self.last_voice = None;
+            self.set_busy(false);
+        }
         let mut lost = false;
         for p in self.unacked.iter_mut().filter(|p| now >= p.due) {
             p.tries += 1;
@@ -202,7 +216,7 @@ impl Call {
             Some(Packet::Mini { src_call, payload, .. }) => {
                 if src_call == self.remote && self.is_up() {
                     self.last_heard = now;
-                    self.events.push_back(Event::Voice(payload));
+                    self.heard_voice(payload, now);
                 }
             }
             Some(Packet::Full(f)) => self.handle_full(f, now),
@@ -287,9 +301,15 @@ impl Call {
             (wire::CONTROL, control::HANGUP | control::BUSY | control::CONGESTION) => {
                 self.end("node unavailable")
             }
-            (wire::CONTROL, control::RADIO_KEY) => self.events.push_back(Event::RemoteKeyed(true)),
-            (wire::CONTROL, control::RADIO_UNKEY) => self.events.push_back(Event::RemoteKeyed(false)),
-            (wire::VOICE, _) => self.events.push_back(Event::Voice(f.body)),
+            (wire::CONTROL, control::RADIO_KEY) => {
+                self.sends_radio_key = true;
+                self.set_busy(true);
+            }
+            (wire::CONTROL, control::RADIO_UNKEY) => {
+                self.last_voice = None;
+                self.set_busy(false);
+            }
+            (wire::VOICE, _) => self.heard_voice(f.body, now),
             (wire::DTMF, digit) => self.events.push_back(Event::Dtmf(digit as char)),
             // app_rpt offers "!NEWKEY1!" here. Never echo it: that would switch
             // the node to keying on audio and ignoring RADIO_KEY.
@@ -298,6 +318,26 @@ impl Call {
                 self.events.push_back(Event::Text(text));
             }
             _ => {}
+        }
+    }
+
+    /// app_rpt links that key on audio never send RADIO_KEY, only audio while
+    /// someone is talking. Two frames close together count, so that the single
+    /// frame it sends after unkeying does not.
+    fn heard_voice(&mut self, payload: Vec<u8>, now: Instant) {
+        if !self.sends_radio_key {
+            if self.last_voice.is_some_and(|t| now.duration_since(t) <= VOICE_GAP) {
+                self.set_busy(true);
+            }
+            self.last_voice = Some(now);
+        }
+        self.events.push_back(Event::Voice(payload));
+    }
+
+    fn set_busy(&mut self, busy: bool) {
+        if busy != self.busy {
+            self.busy = busy;
+            self.events.push_back(Event::RemoteKeyed(busy));
         }
     }
 

@@ -81,6 +81,31 @@ fn reports_remote_keying_and_never_echoes_newkey() {
 }
 
 #[test]
+fn audio_alone_marks_the_node_busy() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut c = up(start);
+    let mini = wire::encode_mini(9, 20, &[0xFF; 160]);
+    let busy = |c: &mut Call| {
+        std::iter::from_fn(|| c.poll_event())
+            .filter_map(|e| match e {
+                Event::RemoteKeyed(on) => Some(on),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    c.handle_datagram(&mini, at(0));
+    assert!(busy(&mut c).is_empty(), "one stray frame is not traffic");
+    c.handle_datagram(&mini, at(20));
+    assert_eq!(busy(&mut c), vec![true]);
+    c.tick(at(200));
+    assert!(busy(&mut c).is_empty());
+    c.tick(at(400));
+    assert_eq!(busy(&mut c), vec![false]);
+}
+
+#[test]
 fn repeats_are_acked_but_not_delivered_twice() {
     let now = Instant::now();
     let mut c = up(now);
