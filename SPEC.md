@@ -23,7 +23,14 @@ Build a native, open-source AllStarLink client for Windows, macOS and Linux that
 | Reconnect | A dropped call retries with backoff and shows its state |
 | Activity log | Connects, disconnects, key-ups and errors carry timestamps |
 
-Transmit stays on the selected node while scan moves the receive audio. The screen shows both, so the operator knows where a key-up goes.
+### Transmit follow
+
+The user chooses what happens to transmit selection when another node receives, as on a commercial radio. The screen always shows both the receiving node and the transmit node.
+
+- **Manual (default):** transmit stays on the selected node until the user moves it.
+- **Ask to switch:** the app offers to move transmit to the node just received. Ignoring the offer changes nothing.
+- **Follow last received:** transmit moves to the node last heard.
+- **Safety:** transmit never moves while PTT is held. A press made as the selection changes goes to the node shown on the transmit banner.
 
 ### Per-node settings
 
