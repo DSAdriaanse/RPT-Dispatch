@@ -38,6 +38,9 @@ pub struct Config {
     pub duck_db: f32,
     /// Simplex: silence every node while transmitting, not only the keyed one.
     pub mute_all_on_transmit: bool,
+    /// Hear everything while talking. Overrides the above.
+    pub full_duplex: bool,
+    pub hardware: Hardware,
     /// The transmit node, as [`node_key`].
     pub transmit: Option<String>,
 }
@@ -67,6 +70,88 @@ pub struct Zone {
     pub name: String,
     /// Members, as [`node_key`].
     pub nodes: Vec<String>,
+}
+
+/// What an F button does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    #[default]
+    None,
+    ChannelUp,
+    ChannelDown,
+    ZoneUp,
+    ZoneDown,
+    Mute,
+    /// Move transmit to the node being received, or last heard.
+    SetTransmit,
+}
+
+impl Action {
+    pub const ALL: [Action; 7] = [
+        Action::None,
+        Action::ChannelUp,
+        Action::ChannelDown,
+        Action::ZoneUp,
+        Action::ZoneDown,
+        Action::Mute,
+        Action::SetTransmit,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::None => "Nothing",
+            Action::ChannelUp => "Channel up",
+            Action::ChannelDown => "Channel down",
+            Action::ZoneUp => "Zone up",
+            Action::ZoneDown => "Zone down",
+            Action::Mute => "Mute transmit node",
+            Action::SetTransmit => "Set TX to received",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dial {
+    #[default]
+    Channel,
+    Volume,
+    Off,
+}
+
+/// The RC-28 and the keyboard. Local to this computer: not in node files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hardware {
+    pub rc28: bool,
+    /// Keep other programs off the RC-28 where the system allows it.
+    pub sole_use: bool,
+    pub dial: Dial,
+    /// Dial movement needed for each channel step.
+    pub dial_travel: u32,
+    pub f1_press: Action,
+    pub f1_hold: Action,
+    pub f2_press: Action,
+    pub f2_hold: Action,
+    /// PTT key combination, such as "control+alt+F12".
+    pub hotkey: Option<String>,
+}
+
+impl Default for Hardware {
+    fn default() -> Self {
+        Hardware {
+            rc28: true,
+            sole_use: true,
+            dial: Dial::Channel,
+            dial_travel: 25,
+            f1_press: Action::ChannelUp,
+            f1_hold: Action::ZoneUp,
+            f2_press: Action::ChannelDown,
+            f2_hold: Action::ZoneDown,
+            hotkey: None,
+        }
+    }
 }
 
 /// One repeater system. Everything here applies to all of its nodes.
@@ -141,6 +226,8 @@ impl Default for Config {
             scan_dwell_s: 3,
             duck_db: -6.0,
             mute_all_on_transmit: true,
+            full_duplex: false,
+            hardware: Hardware::default(),
             transmit: None,
         }
     }

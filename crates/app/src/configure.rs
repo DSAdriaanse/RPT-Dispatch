@@ -4,9 +4,11 @@
 use asld_client::audio;
 use eframe::egui::{self, RichText};
 
-use crate::config::{node_key, FollowMode, MdcMode, Node, Server, Zone};
+use crate::config::{node_key, Action, Dial, FollowMode, MdcMode, Node, Server, Zone};
+use crate::hardware::Status;
 use crate::theme::{semibold, Condition, Palette};
 use crate::{set_on_top, theme, App};
+use global_hotkey::hotkey::HotKey;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -14,6 +16,7 @@ pub enum Tab {
     Zones,
     Provisioning,
     Audio,
+    Hardware,
     Tones,
     General,
     Log,
@@ -29,7 +32,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut tab) = app.configure else { return };
     let mut builder = egui::ViewportBuilder::default()
         .with_title("ASL Dispatch · Configure")
-        .with_inner_size([500.0, 680.0])
+        .with_inner_size([750.0, 680.0])
         .with_min_inner_size([380.0, 420.0]);
     if app.config.always_on_top {
         // Or it would open behind the main window.
@@ -50,6 +53,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     (Tab::Zones, "Zones"),
                     (Tab::Provisioning, "Provisioning"),
                     (Tab::Audio, "Audio"),
+                    (Tab::Hardware, "Hardware"),
                     (Tab::Tones, "Tones & Telemetry"),
                     (Tab::General, "General"),
                     (Tab::Log, "Log"),
@@ -63,6 +67,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Tab::Zones => zones(app, ui),
                 Tab::Provisioning => provisioning(app, ui),
                 Tab::Audio => sound(app, ui),
+                Tab::Hardware => hardware(app, ui),
                 Tab::Tones => tones(app, ui),
                 Tab::General => general(app, ui),
                 Tab::Log => log(app, ui),
@@ -71,6 +76,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         ui.input(|i| i.viewport().close_requested())
     });
     app.configure = (!close).then_some(tab);
+    // Leaving the page abandons a half-set hotkey and restores the old one.
+    if app.capturing && app.configure != Some(Tab::Hardware) {
+        app.capturing = false;
+        app.apply_hardware();
+    }
 }
 
 /// Ask for a node file and load it.
@@ -400,9 +410,17 @@ fn sound(app: &mut App, ui: &mut egui::Ui) {
     });
     note(ui, &p, "0 dB leaves them at full level. Not used while scanning.");
     heading(ui, &p, "While transmitting");
-    for (all, name) in [(true, "Mute all nodes (simplex)"), (false, "Mute only the node I am talking on")] {
-        changed |= ui.radio_value(&mut app.config.mute_all_on_transmit, all, name).changed();
+    let c = &mut app.config;
+    let mut mode = (c.mute_all_on_transmit, c.full_duplex);
+    for (value, name) in [
+        ((true, false), "Mute all nodes (simplex)"),
+        ((false, false), "Mute only the node I am talking on"),
+        ((false, true), "Full duplex, mute nothing"),
+    ] {
+        changed |= ui.radio_value(&mut mode, value, name).changed();
     }
+    (c.mute_all_on_transmit, c.full_duplex) = mode;
+    note(ui, &p, "Full duplex needs a headset, or the microphone sends what the speaker plays.");
     if changed {
         app.apply();
     }
@@ -453,6 +471,119 @@ fn tones(app: &mut App, ui: &mut egui::Ui) {
     if changed {
         app.apply();
     }
+}
+
+fn hardware(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    let status = app.devices.status();
+    let mut changed = false;
+    note(ui, &p, "The RC-28 and hotkey transmit only while the ARM button is lit. It starts off.");
+
+    heading(ui, &p, "Icom RC-28");
+    let h = &mut app.config.hardware;
+    changed |= ui.checkbox(&mut h.rc28, "Use an RC-28").changed();
+    changed |= ui.add_enabled(h.rc28, egui::Checkbox::new(&mut h.sole_use, "Keep other programs off it")).changed();
+    let state = match status {
+        Status::Off => "Not in use.".to_string(),
+        Status::Missing => "Not plugged in.".to_string(),
+        Status::Connected { sole: true } => "Connected. Only this app can use it.".to_string(),
+        Status::Connected { sole: false } if h.sole_use => {
+            "Connected, but shared: another program had it open, or this system cannot lock it.".to_string()
+        }
+        Status::Connected { sole: false } => "Connected, shared.".to_string(),
+        Status::Failed(why) => format!("Cannot open it: {why}"),
+    };
+    note(ui, &p, &state);
+    note(ui, &p, "TRANSMIT is always push to talk, on the transmit node.");
+
+    ui.horizontal(|ui| {
+        ui.label("Dial");
+        for (value, name) in [(Dial::Channel, "Channel"), (Dial::Volume, "Volume"), (Dial::Off, "Off")] {
+            changed |= ui.radio_value(&mut h.dial, value, name).changed();
+        }
+    });
+    ui.add_enabled_ui(h.dial == Dial::Channel, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Turn per channel");
+            changed |= ui.add(egui::DragValue::new(&mut h.dial_travel).range(5..=200)).changed();
+        });
+    });
+    note(ui, &p, "Higher is less sensitive.");
+
+    egui::Grid::new("f buttons").num_columns(3).show(ui, |ui| {
+        ui.label("");
+        ui.label("Press");
+        ui.label("Hold 1 s");
+        ui.end_row();
+        for (name, press, hold) in [("F1", &mut h.f1_press, &mut h.f1_hold), ("F2", &mut h.f2_press, &mut h.f2_hold)] {
+            ui.label(name);
+            changed |= action(ui, (name, "press"), press);
+            changed |= action(ui, (name, "hold"), hold);
+            ui.end_row();
+        }
+    });
+
+    heading(ui, &p, "Keyboard PTT");
+    let set = h.hotkey.clone();
+    ui.label(set.as_deref().map_or_else(|| "No key set.".to_string(), pretty));
+    ui.horizontal(|ui| {
+        let label = if app.capturing { "Cancel" } else { "Set key" };
+        if ui.button(label).clicked() {
+            app.capturing = !app.capturing;
+            changed = true;
+        }
+        if ui.add_enabled(set.is_some(), egui::Button::new("Clear")).clicked() {
+            app.config.hardware.hotkey = None;
+            changed = true;
+        }
+    });
+    if app.capturing {
+        note(ui, &p, "Press two of Ctrl, Alt, Shift and then a key, such as Ctrl+Alt+F12.");
+        if let Some(text) = typed_hotkey(ui) {
+            app.config.hardware.hotkey = Some(text);
+            app.capturing = false;
+            changed = true;
+        }
+    } else {
+        note(ui, &p, "Hold to talk, from any window.");
+        if cfg!(target_os = "linux") {
+            note(ui, &p, "Linux keeps Ctrl+Alt+F1 to F12 for itself, so choose another combination.");
+        }
+    }
+    if changed {
+        app.dirty = true;
+        app.message.clear();
+        app.apply_hardware();
+    }
+}
+
+fn action(ui: &mut egui::Ui, id: (&str, &str), value: &mut Action) -> bool {
+    let before = *value;
+    egui::ComboBox::from_id_salt(id).width(140.0).selected_text(value.name()).show_ui(ui, |ui| {
+        for choice in Action::ALL {
+            ui.selectable_value(value, choice, choice.name());
+        }
+    });
+    *value != before
+}
+
+/// A key pressed with at least two modifiers, in the form hotkeys are parsed.
+fn typed_hotkey(ui: &egui::Ui) -> Option<String> {
+    ui.input(|i| {
+        i.events.iter().find_map(|event| {
+            let egui::Event::Key { key, pressed: true, modifiers, .. } = event else { return None };
+            let held: Vec<&str> = [(modifiers.ctrl, "control"), (modifiers.alt, "alt"), (modifiers.shift, "shift")]
+                .iter()
+                .filter_map(|&(on, name)| on.then_some(name))
+                .collect();
+            let text = format!("{}+{}", held.join("+"), key.name());
+            (held.len() >= 2 && text.parse::<HotKey>().is_ok()).then_some(text)
+        })
+    })
+}
+
+fn pretty(text: &str) -> String {
+    text.replace("control", "Ctrl").replace("alt", "Alt").replace("shift", "Shift")
 }
 
 fn general(app: &mut App, ui: &mut egui::Ui) {

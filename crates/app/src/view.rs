@@ -4,6 +4,7 @@ use asld_client::{Command, Link};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder};
 
 use crate::display::{self, Reading};
+use crate::hardware::Status;
 use crate::theme::{semibold, Condition, Palette};
 use crate::{configure, App, Card, Hold};
 
@@ -216,9 +217,32 @@ fn talk_button(app: &mut App, ui: &mut egui::Ui, rect: Rect, hold: Hold, big: bo
 }
 
 /// The talk button at the bottom keys the transmit node.
+/// Lit while hardware PTT is live.
+fn arm_button(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
+    let p = app.palette();
+    let armed = app.armed();
+    let response = ui.interact(rect, ui.scope_id().with("arm"), Sense::click());
+    let tint = p.tint(Condition::Waiting);
+    let (fill, border) = if armed { (tint.fill, tint.text) } else { (p.page, p.line) };
+    ui.painter().rect(rect, CornerRadius::same(12), fill, Stroke::new(2.0, border), StrokeKind::Inside);
+    let (text, color) = if armed { ("ARMED", tint.text) } else { ("ARM", p.muted) };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, semibold(15.0), color);
+    if response.on_hover_text("Lets the RC-28 and hotkey transmit").clicked() {
+        app.set_armed(!armed);
+    }
+}
+
 fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), Sense::hover());
+    let (mut rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), Sense::hover());
+    // The arm switch for the RC-28 and hotkey, only where there is one to arm.
+    let hardware = app.config.hardware.hotkey.is_some()
+        || matches!(app.devices.status(), Status::Connected { .. } | Status::Failed(_));
+    if hardware {
+        let side = Rect::from_min_size(rect.min, egui::vec2(84.0, rect.height()));
+        rect.min.x = side.max.x + ui.spacing().item_spacing.x;
+        arm_button(app, ui, side);
+    }
     match app.selected {
         Some(id) => talk_button(app, ui, rect, Hold { id, on_card: false }, true),
         None => {

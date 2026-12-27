@@ -71,6 +71,8 @@ pub struct Options {
     /// While transmitting, silence every node (simplex) rather than only the
     /// one being sent to.
     pub mute_all: bool,
+    /// Silence nothing while transmitting. For headsets.
+    pub full_duplex: bool,
 }
 
 impl Default for Options {
@@ -87,6 +89,7 @@ impl Default for Options {
             duck_db: -6.0,
             volume: 1.0,
             mute_all: true,
+            full_duplex: false,
         }
     }
 }
@@ -116,6 +119,9 @@ pub enum Command {
     Release,
     /// Key if unkeyed, unkey if keyed.
     Toggle,
+    /// PTT from a device or hotkey: down, confirmed again while held, or up.
+    /// The transmitter stays keyed while either this or the screen holds it.
+    Hardware(bool),
     /// Digits for the transmit node.
     Dtmf(String),
     Options(Options),
@@ -178,6 +184,11 @@ impl Engine {
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
     }
+
+    /// Another way in, for a thread that drives PTT.
+    pub fn sender(&self) -> Sender<Command> {
+        self.commands.clone()
+    }
 }
 
 impl Drop for Engine {
@@ -223,6 +234,9 @@ fn passes(options: &Options, selected: Option<u32>, scanning: Option<u32>, id: u
     }
 }
 
+/// Hardware PTT unkeys unless confirmed this often.
+const HARDWARE_HOLD: Duration = Duration::from_millis(500);
+
 type Report = Box<dyn Fn(Update)>;
 
 struct Active {
@@ -266,6 +280,9 @@ struct Worker {
     gate: Gate,
     /// The push-to-talk input is down, whether or not it was allowed.
     input: bool,
+    /// Which of the two ways in are holding PTT.
+    screen: bool,
+    hardware: bool,
     denied: bool,
     sending: Option<Sending>,
     scan: Scan,
@@ -297,6 +314,8 @@ impl Worker {
             selected: None,
             gate: Gate::new(Duration::from_secs(180)),
             input: false,
+            screen: false,
+            hardware: false,
             denied: false,
             sending: None,
             scan: Scan::default(),
@@ -361,8 +380,24 @@ impl Worker {
                     self.select(id);
                 }
             }
-            Command::Press(confirm) => self.press(now, confirm),
-            Command::Release => self.release(),
+            Command::Press(confirm) => {
+                self.screen = true;
+                self.press(now, confirm);
+            }
+            Command::Release => {
+                self.screen = false;
+                if !self.hardware {
+                    self.release();
+                }
+            }
+            Command::Hardware(down) => {
+                self.hardware = down;
+                if down {
+                    self.press(now, Some(HARDWARE_HOLD));
+                } else if !self.screen {
+                    self.release();
+                }
+            }
             Command::Toggle => {
                 if self.input {
                     self.release();
@@ -567,7 +602,7 @@ impl Worker {
         let muted = self.nodes.get(&id).is_none_or(|n| n.spec.muted);
         let keyed = self.sending.as_ref().map(|s| s.node);
         !muted
-            && !muted_by_transmit(keyed, id, self.start.options.mute_all)
+            && (self.start.options.full_duplex || !muted_by_transmit(keyed, id, self.start.options.mute_all))
             && passes(&self.start.options, self.selected, self.scanning, id)
     }
 

@@ -13,6 +13,17 @@ Provisioning, which also exports one. The format is in [examples/nodes.example.j
 it holds no usernames or passwords. Then enter your username and password under
 CONFIGURE, Servers, and press Connect all.
 
+**Hardware PTT.** An Icom RC-28 and a keyboard combination (CONFIGURE, Hardware)
+transmit only while **ARM** is lit, and it starts off. On the RC-28, TRANSMIT is
+always push to talk; the dial changes channel or volume; F1 and F2 each take a
+press and a one second hold action. Sole use of the RC-28 is taken on Windows and
+macOS if no other program has it open first; Linux cannot do that. Linux also
+needs access to the device, in `/etc/udev/rules.d/70-rc28.rules`:
+
+    KERNEL=="hidraw*", ATTRS{idVendor}=="0c26", ATTRS{idProduct}=="001e", TAG+="uaccess"
+
+The keyboard combination needs X11 on Linux (not Wayland).
+
 **Zones.** CONFIGURE, Zones groups nodes as a radio does. Only the active zone's
 nodes are shown and connected; change zones with the selector above the nodes.
 

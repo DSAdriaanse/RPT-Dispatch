@@ -6,16 +6,19 @@
 mod config;
 mod configure;
 mod display;
+mod hardware;
 mod theme;
 mod view;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use asld_client::{audio, Command, Config as Login, Engine, Link, Meters, NodeSpec, Options, Resume, Start, Update};
-use config::{node_key, Config};
+use config::{node_key, Action, Config};
 use eframe::egui;
+use hardware::Devices;
 use theme::{Condition, Palette};
 
 /// The transmitter unkeys if the window stops confirming the button for this long.
@@ -92,6 +95,9 @@ pub struct App {
     /// A node with traffic that transmit could move to.
     pub offer: Option<u32>,
     pub holding: Option<Hold>,
+    pub devices: Devices,
+    /// Waiting for the user to type a new PTT hotkey.
+    pub capturing: bool,
     /// The held button was drawn and still pressed this frame.
     pub hold_seen: bool,
     pub message: String,
@@ -139,6 +145,11 @@ impl App {
             scan_on: None,
             offer: None,
             holding: None,
+            devices: {
+                let wake = ctx.clone();
+                Devices::start(move || wake.request_repaint())
+            },
+            capturing: false,
             hold_seen: false,
             message: warning.unwrap_or_default(),
             denied: None,
@@ -155,6 +166,7 @@ impl App {
         };
         app.load_passwords();
         app.rebuild();
+        app.apply_hardware();
         app
     }
 
@@ -260,6 +272,7 @@ impl App {
                 Resume::After(Duration::from_secs(c.scan_dwell_s.clamp(1, 60)))
             },
             mute_all: c.mute_all_on_transmit,
+            full_duplex: c.full_duplex,
         }
     }
 
@@ -287,6 +300,7 @@ impl App {
             if let Some(id) = self.selected {
                 engine.send(Command::Select(id));
             }
+            self.devices.attach(Some(engine.sender()));
             self.engine = Some(engine);
         }
         self.engine.as_ref().expect("just started")
@@ -357,7 +371,7 @@ impl App {
 
     /// Choose the transmit node.
     pub fn select(&mut self, id: u32) {
-        if self.holding.is_some() || self.selected == Some(id) {
+        if self.holding.is_some() || self.transmitting.is_some() || self.selected == Some(id) {
             return;
         }
         self.selected = Some(id);
@@ -391,7 +405,7 @@ impl App {
     /// Change zones, as on a radio: the old zone's calls end, and if any were up
     /// the new zone's nodes are connected.
     pub fn set_zone(&mut self, ctx: &egui::Context, zone: usize) {
-        if zone == self.config.zone || self.holding.is_some() {
+        if zone == self.config.zone || self.holding.is_some() || self.transmitting.is_some() {
             return;
         }
         let connected = self.any_active();
@@ -405,6 +419,79 @@ impl App {
         }
         if connected && !self.cards.is_empty() {
             self.connect_all(ctx);
+        }
+    }
+
+    /// Hand the controller and hotkey settings to the hardware.
+    pub fn apply_hardware(&mut self) {
+        self.devices.configure(&self.config.hardware);
+        let hotkey = self.config.hardware.hotkey.clone().filter(|_| !self.capturing);
+        if let Err(why) = self.devices.set_hotkey(hotkey.as_deref()) {
+            self.record(why.clone());
+            self.message = why;
+        }
+    }
+
+    pub fn armed(&self) -> bool {
+        self.devices.shared.armed.load(Ordering::SeqCst)
+    }
+
+    pub fn set_armed(&mut self, on: bool) {
+        self.devices.shared.armed.store(on, Ordering::SeqCst);
+        self.record(if on { "Hardware PTT armed" } else { "Hardware PTT disarmed" });
+    }
+
+    /// Carry out what the knob and F buttons asked for.
+    fn hardware(&mut self, ctx: &egui::Context) {
+        while let Ok(event) = self.devices.events.try_recv() {
+            match event {
+                hardware::Event::Act(action) => self.act(ctx, action),
+                hardware::Event::Volume(by) => {
+                    self.config.volume = (self.config.volume + by).clamp(0.0, 2.0);
+                    self.dirty = true;
+                    let options = self.options();
+                    self.send(Command::Options(options));
+                }
+            }
+        }
+        let shared = &self.devices.shared;
+        shared.transmitting.store(self.transmitting.is_some(), Ordering::SeqCst);
+        shared.linked.store(self.live.values().any(Live::connected), Ordering::SeqCst);
+    }
+
+    fn act(&mut self, ctx: &egui::Context, action: Action) {
+        let step = |at: usize, count: usize, up: bool| (at + if up { 1 } else { count - 1 }) % count;
+        match action {
+            Action::None => {}
+            Action::ChannelUp | Action::ChannelDown => {
+                let Some(at) = self.cards.iter().position(|c| Some(c.id) == self.selected) else { return };
+                let next = step(at, self.cards.len(), action == Action::ChannelUp);
+                self.select(self.cards[next].id);
+            }
+            Action::ZoneUp | Action::ZoneDown => {
+                let count = self.config.zones.len();
+                if count > 0 {
+                    self.set_zone(ctx, step(self.config.zone.min(count - 1), count, action == Action::ZoneUp));
+                }
+            }
+            Action::Mute => {
+                let Some(card) = self.selected.and_then(|id| self.card(id)).cloned() else { return };
+                let node = &mut self.config.servers[card.server].nodes[card.node];
+                node.muted = !node.muted;
+                self.apply();
+            }
+            Action::SetTransmit => {
+                let receiving = self.cards.iter().map(|c| c.id).find(|id| self.live[id].busy);
+                let heard = self
+                    .cards
+                    .iter()
+                    .filter_map(|c| Some((self.live[&c.id].last_heard.as_ref()?.1, c.id)))
+                    .max()
+                    .map(|(_, id)| id);
+                if let Some(id) = self.scan_on.or(receiving).or(heard) {
+                    self.select(id);
+                }
+            }
         }
     }
 
@@ -530,6 +617,7 @@ impl App {
     fn stop_if_idle(&mut self) {
         if self.engine.is_some() && self.holding.is_none() && !self.any_active() {
             self.drain_updates();
+            self.devices.attach(None);
             self.engine = None;
             self.transmitting = None;
             self.tx_since = None;
@@ -603,8 +691,9 @@ pub fn set_on_top(ctx: &egui::Context, on: bool) {
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_updates();
+        self.hardware(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -639,6 +728,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Hang up cleanly and keep the latest settings.
+        self.devices.attach(None);
         self.engine = None;
         self.save();
     }

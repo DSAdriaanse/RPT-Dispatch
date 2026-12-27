@@ -127,6 +127,12 @@ Proposed direction: a calm modern dispatch console, where the screen stays quiet
 - **Constant layout:** elements keep their places. Controls grey out instead of appearing or disappearing.
 - **Done when:** every state is also shown by a word or icon, so it reads without color, in both modes.
 
+### Controls (built)
+
+- **RC-28:** TRANSMIT is fixed. Dial is channel (stiff, adjustable), volume or off. F1 and F2 each have a press and a 1 s hold action: channel up or down, zone up or down, mute, set TX to received, or nothing.
+- **Sole use:** taken on Windows and macOS when the app opens the RC-28 first. Not possible on Linux.
+- **While transmitting:** mute all (default), mute current, or full duplex, which needs a headset.
+
 ## Links and hosted configuration
 
 A click on the priority watch console opens the app, connects to the node and shows it, in receive only.
