@@ -4,6 +4,7 @@
 //! under a command line, a desktop app or a mobile app. The caller feeds in
 //! datagrams and the clock, then drains `poll_transmit` and `poll_event`.
 
+pub mod describe;
 pub mod ulaw;
 pub mod wire;
 

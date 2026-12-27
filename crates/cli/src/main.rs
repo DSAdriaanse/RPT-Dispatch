@@ -1,6 +1,7 @@
 //! Phase 1 protocol proof: one node, audio both ways, keying and DTMF.
 
 mod audio;
+mod log;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, ErrorKind};
@@ -11,9 +12,11 @@ use std::time::{Duration, Instant};
 use asld_core::{ulaw, Call, Config, Event};
 
 const TIMEOUT: Duration = Duration::from_secs(180);
-const USAGE: &str = "usage: asld-cli --host HOST --user NAME --node NUMBER [--port 4569] [--context NAME] [--tone]
+const USAGE: &str = "usage: asld-cli --host HOST --user NAME --node NUMBER [--port 4569] [--context NAME] [--tone] [--log FILE] [--explicit-key]
 The password is read from ASLD_SECRET, or typed at a hidden prompt.
---tone sends a 1 kHz test tone instead of the microphone.";
+--tone sends a 1 kHz test tone instead of the microphone.
+--log writes every signaling frame to FILE, without the password.
+--explicit-key asks the node to signal real traffic (experimental).";
 
 struct Args {
     host: String,
@@ -22,12 +25,15 @@ struct Args {
     node: String,
     context: Option<String>,
     tone: bool,
+    log: Option<String>,
+    explicit_key: bool,
 }
 
 fn parse() -> Option<Args> {
     let mut it = std::env::args().skip(1);
     let (mut host, mut user, mut node, mut context) = (None, None, None, None);
     let (mut port, mut tone) = (4569, false);
+    let (mut log, mut explicit_key) = (None, false);
     while let Some(flag) = it.next() {
         match flag.as_str() {
             "--host" => host = it.next(),
@@ -36,10 +42,12 @@ fn parse() -> Option<Args> {
             "--context" => context = it.next(),
             "--port" => port = it.next()?.parse().ok()?,
             "--tone" => tone = true,
+            "--log" => log = Some(it.next()?),
+            "--explicit-key" => explicit_key = true,
             _ => return None,
         }
     }
-    Some(Args { host: host?, port, user: user?, node: node?, context, tone })
+    Some(Args { host: host?, port, user: user?, node: node?, context, tone, log, explicit_key })
 }
 
 fn main() {
@@ -81,7 +89,20 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let _ = tx.send("q".into());
     });
 
-    let config = Config { username: args.user, secret, node: args.node.clone(), context: args.context };
+    let mut log = log::Log::open(args.log.as_deref())?;
+    log.note(&format!(
+        "asld-cli {} node {} at {server}, explicit-key {}",
+        env!("CARGO_PKG_VERSION"),
+        args.node,
+        args.explicit_key
+    ));
+    let config = Config {
+        username: args.user,
+        secret,
+        node: args.node.clone(),
+        context: args.context,
+        explicit_key: args.explicit_key,
+    };
     let local = (std::process::id() % 0x7FFE) as u16 + 1;
     let mut call = Call::new(config, local, Instant::now());
     let mut keyed_at = Instant::now();
@@ -94,7 +115,10 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     println!("Connecting to node {} at {server} ...", args.node);
     while !call.is_ended() {
         match socket.recv(&mut buf) {
-            Ok(n) => call.handle_datagram(&buf[..n], Instant::now()),
+            Ok(n) => {
+                log.received(&buf[..n]);
+                call.handle_datagram(&buf[..n], Instant::now())
+            }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             // Windows and Linux report an unreachable port here; let the call time out.
             Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused) => {
@@ -108,6 +132,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             match line.trim() {
                 "" => {
                     call.set_keyed(!call.is_keyed(), now);
+                    log.note(if call.is_keyed() { "** PTT on" } else { "** PTT off" });
                     if call.is_keyed() {
                         keyed_at = now;
                         next_frame = now;
@@ -118,6 +143,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 "q" => call.hangup(now),
+                text if text.starts_with('/') => log.note(&format!("** NOTE {}", &text[1..])),
                 digits => pending_digits.extend(digits.chars()),
             }
         }
@@ -149,6 +175,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         }
 
         call.tick(now);
+        log.tick();
         while let Some(event) = call.poll_event() {
             match event {
                 Event::Answered => println!("Connected. Enter = key/unkey, digits = DTMF, q = quit."),
@@ -156,20 +183,29 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     received += 1;
                     audio.play(&bytes.iter().map(|&b| ulaw::decode(b)).collect::<Vec<_>>());
                 }
-                Event::RemoteKeyed(on) => println!("{}", if on { "<<< node busy (receiving)" } else { "--- node clear" }),
+                Event::RemoteKeyed(on) => {
+                    let text = if on { "<<< node busy (receiving)" } else { "--- node clear" };
+                    log.note(text);
+                    println!("{text}");
+                }
                 // "L ..." is app_rpt's list of linked nodes, sent repeatedly.
                 Event::Text(t) if t == "L" || t.starts_with("L ") => {}
                 Event::Text(t) => println!("text from node: {t}"),
                 Event::Dtmf(d) => println!("DTMF from node: {d}"),
-                Event::Ended(reason) => println!("Call ended: {reason}"),
+                Event::Ended(reason) => {
+                    log.note(&format!("Call ended: {reason}"));
+                    println!("Call ended: {reason}");
+                }
             }
         }
         while let Some(datagram) = call.poll_transmit() {
+            log.sent(&datagram);
             // Send errors are transient on UDP; retransmission covers them.
             let _ = socket.send(&datagram);
         }
     }
     while let Some(datagram) = call.poll_transmit() {
+        log.sent(&datagram);
         let _ = socket.send(&datagram);
     }
     println!("Audio frames received: {received}");

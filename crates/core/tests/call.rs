@@ -4,7 +4,7 @@ use asld_core::wire::{self, control, iax, ie, Full, Packet};
 use asld_core::{ulaw, Call, Config, Event};
 
 fn cfg() -> Config {
-    Config { username: "u".into(), secret: "s".into(), node: "401".into(), context: None }
+    Config { username: "u".into(), secret: "s".into(), node: "401".into(), context: None, explicit_key: false }
 }
 
 fn server(oseq: u8, iseq: u8, kind: u8, subclass: u8, body: Vec<u8>) -> Vec<u8> {
@@ -103,6 +103,42 @@ fn audio_alone_marks_the_node_busy() {
     assert!(busy(&mut c).is_empty());
     c.tick(at(400));
     assert_eq!(busy(&mut c), vec![false]);
+}
+
+#[test]
+fn explicit_keying_is_requested_repeated_and_trusted() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut c = Call::new(Config { explicit_key: true, ..cfg() }, 1, start);
+    c.handle_datagram(&server(0, 1, wire::IAX, iax::ACCEPT, vec![]), start);
+    sent(&mut c);
+    c.handle_datagram(&server(1, 1, wire::CONTROL, control::ANSWER, vec![]), start);
+    let out = sent(&mut c);
+    assert!(out.iter().any(|p| matches!(p, Packet::Full(f) if f.kind == wire::TEXT && f.body == b"!NEWKEY!\0")));
+    c.handle_datagram(&server(2, 2, wire::TEXT, 0, b"!NEWKEY!\0".to_vec()), start);
+    while c.poll_event().is_some() {}
+    sent(&mut c);
+
+    let mini = wire::encode_mini(9, 20, &[0xFF; 160]);
+    c.handle_datagram(&mini, at(0));
+    c.handle_datagram(&mini, at(20));
+    assert!(!std::iter::from_fn(|| c.poll_event()).any(|e| matches!(e, Event::RemoteKeyed(_))));
+
+    c.set_keyed(true, at(100));
+    sent(&mut c);
+    c.handle_datagram(&server(3, 4, wire::IAX, iax::ACK, vec![]), at(100));
+    c.tick(at(2200));
+    assert!(full_subclasses(&sent(&mut c), wire::CONTROL).contains(&control::RADIO_KEY));
+}
+
+#[test]
+fn logs_never_contain_login_material() {
+    let mut body = Vec::new();
+    wire::push_ie(&mut body, ie::MD5_RESULT, b"0123456789abcdef");
+    wire::push_ie(&mut body, ie::CHALLENGE, b"424242");
+    let line = asld_core::describe::describe(&server(0, 0, wire::IAX, iax::AUTHREP, body)).unwrap();
+    assert!(line.contains("AUTHREP") && line.contains("hidden"));
+    assert!(!line.contains("0123456789abcdef") && !line.contains("424242"));
 }
 
 #[test]

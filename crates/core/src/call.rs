@@ -9,6 +9,9 @@ const RETRY_FIRST: Duration = Duration::from_millis(500);
 const RETRY_LIMIT: u32 = 6;
 const PING_EVERY: Duration = Duration::from_secs(10);
 const DEAD_AFTER: Duration = Duration::from_secs(30);
+/// With explicit keying the node drops us after 10 s without a repeated key.
+const KEY_REPEAT: Duration = Duration::from_secs(2);
+const NEWKEY: &str = "!NEWKEY!";
 /// A gap this long in received audio means the node has stopped sending.
 const VOICE_GAP: Duration = Duration::from_millis(300);
 
@@ -20,6 +23,8 @@ pub struct Config {
     pub node: String,
     /// Dialplan context; `None` lets the server's account setting decide.
     pub context: Option<String>,
+    /// Ask app_rpt to signal real traffic with RADIO_KEY, and repeat our own.
+    pub explicit_key: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +75,7 @@ pub struct Call {
     /// Once the node has sent RADIO_KEY, it alone decides `busy`.
     sends_radio_key: bool,
     last_voice: Option<Instant>,
+    next_key_repeat: Instant,
 }
 
 impl Call {
@@ -94,6 +100,7 @@ impl Call {
             busy: false,
             sends_radio_key: false,
             last_voice: None,
+            next_key_repeat: now,
         };
         call.send_new(&[], now);
         call
@@ -126,6 +133,7 @@ impl Call {
         }
         self.keyed = keyed;
         self.voice_ts = None;
+        self.next_key_repeat = now + KEY_REPEAT;
         let sub = if keyed { control::RADIO_KEY } else { control::RADIO_UNKEY };
         self.send(wire::CONTROL, sub, Vec::new(), now);
     }
@@ -186,6 +194,10 @@ impl Call {
         if !self.sends_radio_key && self.last_voice.is_some_and(|t| now.duration_since(t) > VOICE_GAP) {
             self.last_voice = None;
             self.set_busy(false);
+        }
+        if self.cfg.explicit_key && self.keyed && self.is_up() && now >= self.next_key_repeat {
+            self.next_key_repeat = now + KEY_REPEAT;
+            self.send(wire::CONTROL, control::RADIO_KEY, Vec::new(), now);
         }
         let mut lost = false;
         for p in self.unacked.iter_mut().filter(|p| now >= p.due) {
@@ -296,6 +308,11 @@ impl Call {
                 if self.state == State::Setup {
                     self.state = State::Up;
                     self.events.push_back(Event::Answered);
+                    if self.cfg.explicit_key {
+                        // The node only accepts this in the first 2 s.
+                        let text = format!("{NEWKEY}\0").into_bytes();
+                        self.send(wire::TEXT, 0, text, now);
+                    }
                 }
             }
             (wire::CONTROL, control::HANGUP | control::BUSY | control::CONGESTION) => {
@@ -315,6 +332,12 @@ impl Call {
             // the node to keying on audio and ignoring RADIO_KEY.
             (wire::TEXT, _) => {
                 let text = String::from_utf8_lossy(&f.body).trim_end_matches('\0').to_string();
+                if self.cfg.explicit_key && text == NEWKEY {
+                    // Agreed: from here RADIO_KEY alone decides who is busy.
+                    self.sends_radio_key = true;
+                    self.last_voice = None;
+                    self.set_busy(false);
+                }
                 self.events.push_back(Event::Text(text));
             }
             _ => {}

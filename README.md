@@ -13,6 +13,10 @@ The password is asked for at a hidden prompt, or read from `ASLD_SECRET`.
 Enter keys and unkeys, digits followed by Enter send DTMF, and `q` quits.
 Add `--tone` to send a test tone instead of the microphone. Use a headset.
 
+`--log call.log` records every signaling frame and a per-second audio level,
+without the password. Type `/` and some words, then Enter, to add a note to it.
+`--explicit-key` tries asking the node to signal real traffic.
+
 Linux needs `libasound2-dev` to build.
 
 ## License
