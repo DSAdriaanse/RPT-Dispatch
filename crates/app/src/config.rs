@@ -25,6 +25,8 @@ pub struct Config {
     pub courtesy_tone: bool,
     pub follow: FollowMode,
     pub scanning: bool,
+    /// Simplex: silence every node while transmitting, not only the keyed one.
+    pub mute_all_on_transmit: bool,
     /// The transmit node, as [`node_key`].
     pub transmit: Option<String>,
 }
@@ -113,6 +115,7 @@ impl Default for Config {
             courtesy_tone: true,
             follow: FollowMode::Manual,
             scanning: false,
+            mute_all_on_transmit: true,
             transmit: None,
         }
     }
@@ -218,6 +221,35 @@ struct Shared {
 }
 
 impl Config {
+    /// The servers and nodes as a file to hand out: no usernames, passwords,
+    /// unit IDs or personal mute choices.
+    pub fn export(&self) -> String {
+        let servers: Vec<_> = self
+            .servers
+            .iter()
+            .filter(|s| !s.host.trim().is_empty() && !s.nodes.is_empty())
+            .map(|s| {
+                let nodes: Vec<_> = s
+                    .nodes
+                    .iter()
+                    .map(|n| serde_json::json!({ "number": n.number, "name": n.name, "scan": n.scan }))
+                    .collect();
+                serde_json::json!({
+                    "name": s.name,
+                    "host": s.host.trim(),
+                    "port": s.port,
+                    "timeout_s": s.timeout_s,
+                    "accurate_busy": s.accurate_busy,
+                    "courtesy_delay_ms": s.courtesy_delay_ms,
+                    "busy_lockout": s.busy_lockout,
+                    "mdc": { "mode": s.mdc.mode, "pre_delay_ms": s.mdc.pre_delay_ms },
+                    "nodes": nodes,
+                })
+            })
+            .collect();
+        format!("{:#}\n", serde_json::json!({ "version": 1, "servers": servers }))
+    }
+
     /// Add or update servers from a shared file. Returns what was loaded.
     pub fn import(&mut self, text: &str) -> Result<String, String> {
         let text = text.trim_start_matches('\u{feff}');
@@ -398,6 +430,22 @@ mod tests {
         assert!(c.import(r#"{"version":2,"servers":[]}"#).is_err());
         assert!(c.import(r#"{"version":1,"servers":[{"host":""}]}"#).is_err());
         assert!(c.servers.is_empty());
+    }
+
+    #[test]
+    fn export_leaves_out_personal_values_and_reads_back() {
+        let mut c = Config::default();
+        c.import(FILE).unwrap();
+        c.servers[0].user = "kx9abc".into();
+        c.servers[0].mdc.unit = "1A2B".into();
+        let text = c.export();
+        for private in ["kx9abc", "1A2B", "user", "unit", "remember", "muted", "password"] {
+            assert!(!text.contains(private), "{private}");
+        }
+        let mut other = Config::default();
+        other.import(&text).unwrap();
+        assert_eq!(other.servers[0].nodes.len(), 2);
+        assert_eq!(other.servers[0].courtesy_delay_ms, 250);
     }
 
     #[test]

@@ -8,14 +8,16 @@ A native, open-source AllStarLink client that connects directly over IAX2.
 
     cargo run --release -p asl-dispatch
 
-**Load your nodes.** Drop a node file on the window, or use CONFIGURE, Import node
-file. The format is in [examples/nodes.example.json](examples/nodes.example.json);
+**Load your nodes.** Drop a node file on the window, or use CONFIGURE,
+Provisioning, which also exports one. The format is in [examples/nodes.example.json](examples/nodes.example.json);
 it holds no usernames or passwords. Then enter your username and password under
 CONFIGURE, Servers, and press Connect all.
 
 **Talk.** Hold a node's TALK button, or the large one at the bottom for the node
 marked TX. Only one node is ever keyed. Use a headset.
 
+- **While transmitting** all nodes are muted. CONFIGURE, Audio can instead mute
+  only the node you are talking on.
 - **SCAN** plays one node at a time from those marked Scan. The TX node takes priority.
 - **DTMF** shows the keypad, which sends to the TX node.
 - **CONFIGURE** holds servers and nodes, audio, tones and MDC, general choices and the log.

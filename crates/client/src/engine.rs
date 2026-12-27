@@ -60,11 +60,22 @@ pub struct Options {
     pub follow: Follow,
     pub scan: bool,
     pub volume: f32,
+    /// While transmitting, silence every node (simplex) rather than only the
+    /// one being sent to.
+    pub mute_all: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { talk_permit: true, talk_deny: true, courtesy: true, follow: Follow::Manual, scan: false, volume: 1.0 }
+        Options {
+            talk_permit: true,
+            talk_deny: true,
+            courtesy: true,
+            follow: Follow::Manual,
+            scan: false,
+            volume: 1.0,
+            mute_all: true,
+        }
     }
 }
 
@@ -168,6 +179,11 @@ impl Drop for Engine {
 /// Endings that mean the network failed, not that the server refused us.
 fn is_lost(reason: &str) -> bool {
     matches!(reason, "no response from server" | "server stopped acknowledging")
+}
+
+/// `keyed` is the node being transmitted to, if any.
+fn muted_by_transmit(keyed: Option<u32>, id: u32, mute_all: bool) -> bool {
+    keyed.is_some_and(|k| mute_all || k == id)
 }
 
 type Report = Box<dyn Fn(Update)>;
@@ -501,7 +517,10 @@ impl Worker {
 
     fn audible(&self, id: u32) -> bool {
         let muted = self.nodes.get(&id).is_none_or(|n| n.spec.muted);
-        !muted && (!self.start.options.scan || self.scanning == Some(id))
+        let keyed = self.sending.as_ref().map(|s| s.node);
+        !muted
+            && !muted_by_transmit(keyed, id, self.start.options.mute_all)
+            && (!self.start.options.scan || self.scanning == Some(id))
     }
 
     /// New traffic is being heard on `id`.
@@ -698,5 +717,18 @@ impl Worker {
         for id in ids {
             self.disconnect(id, now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transmit_mutes_all_by_default_or_only_the_keyed_node() {
+        assert!(Options::default().mute_all);
+        assert!(!muted_by_transmit(None, 1, true));
+        assert!(muted_by_transmit(Some(1), 1, true) && muted_by_transmit(Some(1), 2, true));
+        assert!(muted_by_transmit(Some(1), 1, false) && !muted_by_transmit(Some(1), 2, false));
     }
 }

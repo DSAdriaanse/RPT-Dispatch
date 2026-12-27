@@ -11,6 +11,7 @@ use crate::{set_on_top, theme, App};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Servers,
+    Provisioning,
     Audio,
     Tones,
     General,
@@ -35,6 +36,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (t, name) in [
                 (Tab::Servers, "Servers"),
+                (Tab::Provisioning, "Provisioning"),
                 (Tab::Audio, "Audio"),
                 (Tab::Tones, "Tones & Telemetry"),
                 (Tab::General, "General"),
@@ -50,6 +52,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_min_size(size);
             egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| match tab {
                 Tab::Servers => servers(app, ui),
+                Tab::Provisioning => provisioning(app, ui),
                 Tab::Audio => sound(app, ui),
                 Tab::Tones => tones(app, ui),
                 Tab::General => general(app, ui),
@@ -102,18 +105,13 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
     if !app.message.is_empty() {
         ui.label(RichText::new(&app.message).size(13.0).color(p.tint(Condition::Waiting).text));
     }
-    ui.horizontal(|ui| {
-        if ui.button("Import node file…").clicked() {
-            pick_file(app);
-        }
-        if ui.button("Add server").clicked() {
-            app.config.servers.push(Server::default());
-            app.editing = app.config.servers.len() - 1;
-            app.apply();
-        }
-    });
+    if ui.button("Add server").clicked() {
+        app.config.servers.push(Server::default());
+        app.editing = app.config.servers.len() - 1;
+        app.apply();
+    }
     if app.config.servers.is_empty() {
-        note(ui, &p, "A node file lists a club's servers and nodes. It can also be dropped on the window.");
+        note(ui, &p, "Add a server here, or import a node file under Provisioning.");
         return;
     }
     server_box(app, ui, "server");
@@ -233,6 +231,36 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+fn provisioning(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    if !app.message.is_empty() {
+        ui.label(RichText::new(&app.message).size(13.0).color(p.tint(Condition::Waiting).text));
+    }
+    heading(ui, &p, "JSON import");
+    note(ui, &p, "A node file lists servers, their settings and their nodes. It can also be dropped on the window.");
+    if ui.button("Import node file…").clicked() {
+        pick_file(app);
+    }
+    note(ui, &p, "Importing updates servers you already have and keeps your username, unit ID and scan choices.");
+
+    heading(ui, &p, "JSON export");
+    note(ui, &p, "Saves your servers and nodes to share. Usernames, passwords and unit IDs are left out.");
+    if ui.add_enabled(!app.cards.is_empty(), egui::Button::new("Export node file…")).clicked() {
+        save_file(app);
+    }
+}
+
+/// Ask where to save the node file.
+fn save_file(app: &mut App) {
+    let dialog = rfd::FileDialog::new().add_filter("Node file", &["json"]).set_file_name("nodes.json");
+    let Some(path) = dialog.save_file() else { return };
+    app.message = match std::fs::write(&path, app.config.export()) {
+        Ok(()) => format!("Saved {}", path.display()),
+        Err(e) => format!("Cannot save the file: {e}"),
+    };
+    app.record(app.message.clone());
+}
+
 fn device_box(ui: &mut egui::Ui, label: &str, chosen: &mut Option<String>, devices: &[String]) -> bool {
     let before = chosen.clone();
     ui.label(label);
@@ -265,6 +293,10 @@ fn sound(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.label("Receive volume");
     changed |= ui.add(egui::Slider::new(&mut app.config.volume, 0.0..=2.0)).changed();
+    heading(ui, &p, "While transmitting");
+    for (all, name) in [(true, "Mute all nodes (simplex)"), (false, "Mute only the node I am talking on")] {
+        changed |= ui.radio_value(&mut app.config.mute_all_on_transmit, all, name).changed();
+    }
     if changed {
         app.apply();
     }

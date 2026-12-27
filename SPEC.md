@@ -18,6 +18,8 @@ Build a native, open-source AllStarLink client for Windows, macOS and Linux that
 | Transmit selection | Exactly one node is marked for transmit; PTT never keys more than one |
 | Scan | Plays one active node at a time; the transmit node has priority; 3 s hang time |
 | DTMF | Keypad and saved command buttons send to the transmit node |
+| Audio mode | While transmitting, mute all nodes (default, simplex) or only the node being sent to |
+| Provisioning | A Provisioning tab imports and exports the node file; an export holds no logins or unit IDs |
 | Audio devices | Microphone and speaker are selectable and remembered |
 | Credentials | Stored in the operating system keychain, never in a config file |
 | Reconnect | A dropped call retries with backoff and shows its state |

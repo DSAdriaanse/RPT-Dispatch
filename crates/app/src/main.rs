@@ -245,6 +245,7 @@ impl App {
             follow: c.follow.into(),
             scan: c.scanning,
             volume: c.volume,
+            mute_all: c.mute_all_on_transmit,
         }
     }
 

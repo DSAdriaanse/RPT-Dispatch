@@ -65,7 +65,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     };
     let node = args.node.clone();
     println!("Connecting to node {node} at {}:{} ...", args.host, args.port);
-    let options = Options { talk_permit: false, talk_deny: false, courtesy: false, ..Options::default() };
+    let options =
+        Options { talk_permit: false, talk_deny: false, courtesy: false, mute_all: false, ..Options::default() };
     let engine = Engine::start(
         Start {
             mic: None,
