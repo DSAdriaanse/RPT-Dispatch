@@ -4,7 +4,7 @@
 
 Build a native, open-source AllStarLink client for Windows, macOS and Linux that replaces IAXRPT. It connects directly over IAX2 to several nodes at once, and each user supplies only a login.
 
-- **Stack:** Rust core, GPL license, native desktop app, no web version.
+- **Stack:** Rust core, GPL license, native desktop app first, with an optional web gateway later.
 - **Server:** ASL3, starting with nodes 401–408 and 451–454 on `your.server.example`, UDP 4569.
 - **Access:** each user has one password per server, which opens all nodes on that server. The app stores one login per server.
 - **Out of scope for version 1:** mobile apps, QR setup, Web Transceiver mode, Node Mode and EchoLink.
@@ -183,6 +183,18 @@ Each phase ends with a test against live nodes before the next one starts.
 6. **Release:** installers, signing and a short member guide.
 
 Claude Code should write tests for the transmit gate first: release on unplug, sleep, disconnect and time-out.
+
+### Later: web gateway
+
+After phase 6, an optional server that lets outside users work the nodes from a browser, including on phones. It reuses the Rust core.
+
+- **Off by default:** an administrator enables it.
+- **Accounts:** each user has their own username and password, stored hashed. The gateway alone holds the IAX login, so users are never added to the repeater system.
+- **Permissions:** per user, which nodes they may hear and which they may transmit on. Only licensed operators get transmit.
+- **Safety:** the gateway enforces the time-out timer and unkeys when the browser disconnects or the page is hidden.
+- **Accountability:** log who connected and who keyed, and when. Each user's name is sent with their call.
+- **Hosting:** HTTPS only, behind a reverse proxy. Browsers require it for microphone access.
+- **Open:** audio transport (WebRTC or WebSocket), and how well phones keep audio running with the screen off.
 
 ## Risks and open decisions
 
