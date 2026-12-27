@@ -13,6 +13,9 @@ Provisioning, which also exports one. The format is in [examples/nodes.example.j
 it holds no usernames or passwords. Then enter your username and password under
 CONFIGURE, Servers, and press Connect all.
 
+**Zones.** CONFIGURE, Zones groups nodes as a radio does. Only the active zone's
+nodes are shown and connected; change zones with the selector above the nodes.
+
 **Talk.** Hold a node's TALK button, or the large one at the bottom for the node
 marked TX. Only one node is ever keyed. Use a headset.
 

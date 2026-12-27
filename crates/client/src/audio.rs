@@ -139,6 +139,11 @@ impl Audio {
         mixer.tones.extend(samples);
     }
 
+    /// A local tone is still being played.
+    pub fn tone_playing(&self) -> bool {
+        !self.mixer.lock().unwrap().tones.is_empty()
+    }
+
     pub fn set_deny(&self, on: bool) {
         self.mixer.lock().unwrap().deny = on;
     }

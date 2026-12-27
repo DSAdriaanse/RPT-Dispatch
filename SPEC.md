@@ -16,6 +16,8 @@ Build a native, open-source AllStarLink client for Windows, macOS and Linux that
 | Simultaneous connections | 12 nodes stay connected at once; dropping one does not disturb the others |
 | Simultaneous receive | Active nodes are mixed, each with its own volume, mute and activity light |
 | Transmit selection | Exactly one node is marked for transmit; PTT never keys more than one |
+| Zones | Named sets of nodes; only the active zone is shown and connected, and changing zones moves the connections. Carried in the node file |
+| Talk permit | The microphone opens only after the tone has finished, so the tone is not transmitted |
 | Scan | Plays one active node at a time; the transmit node has priority; either moves on after an adjustable dwell time (3 s default) or stops on the active node |
 | Ducking | Outside scan, nodes other than the transmit node play lower by a set amount (-6 dB default) |
 | DTMF | Keypad and saved command buttons send to the transmit node |
@@ -43,6 +45,7 @@ The hierarchy is server, then nodes, then node settings. Anything true of the wh
 - **Per node:** number, name, scan and mute.
 - **App-wide:** which tones play, transmit follow, only show active node, leave DTMF keypad open, theme, always on top, audio devices.
 - **Courtesy tone delay:** with accurate busy on, the app waits this long after a node goes clear before playing its tone, to match the repeater.
+- **Courtesy tone, active channel only** (default): it plays only for the transmit node, or the one scan has stopped on.
 - **Node file:** a JSON list of servers and nodes can be imported. Personal values (username, unit ID, scan and mute) survive a re-import.
 
 ### MDC1200 begin and end of transmission IDs

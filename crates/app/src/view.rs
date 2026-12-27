@@ -23,6 +23,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     let page = egui::Frame::new().fill(p.page).inner_margin(egui::Margin::symmetric(16, 12));
     egui::CentralPanel::default().frame(page).show(ui, |ui| {
+        if !app.config.zones.is_empty() {
+            zone_row(app, ui);
+        }
         if app.cards.is_empty() {
             empty(app, ui);
         } else if app.config.only_active {
@@ -107,7 +110,14 @@ fn notice(app: &mut App, ui: &mut egui::Ui) {
             let other = |id: &u32| app.selected != Some(*id) && app.live[id].busy;
             app.config.only_active.then(|| app.cards.iter().map(|c| c.id).find(other)).flatten()
         });
-        if let Some(id) = elsewhere {
+        const DENIAL: std::time::Duration = std::time::Duration::from_secs(4);
+        app.denied.take_if(|(_, at)| at.elapsed() >= DENIAL);
+        if app.denied.is_some() {
+            ui.ctx().request_repaint_after(DENIAL);
+        }
+        let text = app.denied.as_ref().map_or(&app.message, |(why, _)| why).clone();
+        // A refusal matters more than traffic elsewhere.
+        if let Some(id) = elsewhere.filter(|_| app.denied.is_none()) {
             ui.horizontal(|ui| {
                 if ui.button("Move TX there").clicked() {
                     app.select(id);
@@ -115,15 +125,15 @@ fn notice(app: &mut App, ui: &mut egui::Ui) {
                 let text = format!("{} is receiving", app.title(id));
                 ui.add(egui::Label::new(RichText::new(text).color(p.tint(Condition::Receiving).text)).truncate());
             });
-        } else if !app.message.is_empty() {
-            let text = RichText::new(&app.message).size(13.0).color(warn);
-            let mut job = egui::WidgetText::from(text).into_layout_job(
+        } else if !text.is_empty() {
+            let shown = RichText::new(&text).size(13.0).color(warn);
+            let mut job = egui::WidgetText::from(shown).into_layout_job(
                 ui.style(),
                 egui::FontSelection::Default,
                 egui::Align::Min,
             );
             std::sync::Arc::make_mut(&mut job).wrap.max_rows = 2;
-            ui.add(egui::Label::new(job).wrap()).on_hover_text(&app.message);
+            ui.add(egui::Label::new(job).wrap()).on_hover_text(&text);
         }
     });
 }
@@ -217,10 +227,46 @@ fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// The zone knob: step through zones, or pick one.
+fn zone_row(app: &mut App, ui: &mut egui::Ui) {
+    let count = app.config.zones.len();
+    let mut zone = app.config.zone.min(count - 1);
+    let names: Vec<String> = app.config.zones.iter().map(|z| format!("Zone · {}", z.name)).collect();
+    ui.horizontal(|ui| {
+        let step = egui::vec2(36.0, 30.0);
+        if ui.add_sized(step, egui::Button::new("◀")).clicked() {
+            zone = (zone + count - 1) % count;
+        }
+        let width = ui.available_width() - step.x - ui.spacing().item_spacing.x;
+        egui::ComboBox::from_id_salt("zone")
+            .width(width)
+            .truncate()
+            .selected_text(RichText::new(&names[zone]).font(semibold(14.0)))
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    ui.selectable_value(&mut zone, i, name);
+                }
+            });
+        if ui.add_sized(step, egui::Button::new("▶")).clicked() {
+            zone = (zone + 1) % count;
+        }
+    });
+    let ctx = ui.ctx().clone();
+    app.set_zone(&ctx, zone);
+}
+
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
+        if !app.config.zones.is_empty() {
+            ui.label(RichText::new("No nodes in this zone").font(semibold(20.0)).color(p.text));
+            ui.add_space(8.0);
+            if ui.button("Edit zones").clicked() {
+                app.configure = Some(configure::Tab::Zones);
+            }
+            return;
+        }
         ui.label(RichText::new("No nodes yet").font(semibold(20.0)).color(p.text));
         ui.label(RichText::new("Drop a node file on this window, or open Configure.").color(p.muted));
         ui.add_space(8.0);

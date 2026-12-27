@@ -4,13 +4,14 @@
 use asld_client::audio;
 use eframe::egui::{self, RichText};
 
-use crate::config::{FollowMode, MdcMode, Node, Server};
+use crate::config::{node_key, FollowMode, MdcMode, Node, Server, Zone};
 use crate::theme::{semibold, Condition, Palette};
 use crate::{set_on_top, theme, App};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Servers,
+    Zones,
     Provisioning,
     Audio,
     Tones,
@@ -46,6 +47,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (t, name) in [
                     (Tab::Servers, "Servers"),
+                    (Tab::Zones, "Zones"),
                     (Tab::Provisioning, "Provisioning"),
                     (Tab::Audio, "Audio"),
                     (Tab::Tones, "Tones & Telemetry"),
@@ -58,6 +60,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.separator();
             egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| match tab {
                 Tab::Servers => servers(app, ui),
+                Tab::Zones => zones(app, ui),
                 Tab::Provisioning => provisioning(app, ui),
                 Tab::Audio => sound(app, ui),
                 Tab::Tones => tones(app, ui),
@@ -229,11 +232,101 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
         if !server.remember_password && app.config.servers[i].remember_password {
             app.forget_password(&account);
         }
+        // Edited nodes stay in their zones.
+        if remove.is_none() {
+            let old = app.config.servers[i].clone();
+            for (before, after) in old.nodes.iter().zip(&server.nodes) {
+                app.config.renamed(&node_key(&old, before), &node_key(&server, after));
+            }
+        }
         app.config.servers[i] = server;
         app.apply();
         if renamed {
             app.load_passwords();
         }
+    }
+}
+
+fn zones(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    note(
+        ui,
+        &p,
+        "A zone is a set of nodes, as on a radio. Only the active zone's nodes are shown and connected. \
+         With no zones, every node is.",
+    );
+    let mut changed = false;
+    if ui.button("Add zone").clicked() {
+        let name = format!("Zone {}", app.config.zones.len() + 1);
+        app.config.zones.push(Zone { name, nodes: Vec::new() });
+        app.editing_zone = app.config.zones.len() - 1;
+        changed = true;
+    }
+    if app.config.zones.is_empty() {
+        if changed {
+            app.apply();
+        }
+        return;
+    }
+    app.editing_zone = app.editing_zone.min(app.config.zones.len() - 1);
+    let names: Vec<String> = app.config.zones.iter().map(|z| z.name.clone()).collect();
+    egui::ComboBox::from_id_salt("edit zone").width(220.0).truncate().show_index(
+        ui,
+        &mut app.editing_zone,
+        names.len(),
+        |i| names.get(i).cloned().unwrap_or_default(),
+    );
+    let i = app.editing_zone;
+
+    let (mut remove, mut earlier) = (false, false);
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        let field = egui::TextEdit::singleline(&mut app.config.zones[i].name).desired_width(220.0);
+        changed |= ui.add(field).changed();
+    });
+    ui.horizontal(|ui| {
+        earlier = ui.add_enabled(i > 0, egui::Button::new("Move earlier")).clicked();
+        remove = ui.button("Remove zone").clicked();
+    });
+
+    heading(ui, &p, "Nodes in this zone");
+    for s in 0..app.config.servers.len() {
+        let server = &app.config.servers[s];
+        note(ui, &p, server.title());
+        let members: Vec<(String, String)> =
+            server.nodes.iter().map(|n| (node_key(server, n), format!("{}  {}", n.number, n.name))).collect();
+        for (key, label) in members {
+            let zone = &mut app.config.zones[i];
+            let mut inside = zone.nodes.contains(&key);
+            if ui.checkbox(&mut inside, label).changed() {
+                if inside {
+                    zone.nodes.push(key);
+                } else {
+                    zone.nodes.retain(|k| *k != key);
+                }
+                changed = true;
+            }
+        }
+    }
+
+    // Keep the same zone active through reordering and removal.
+    if remove {
+        app.config.zones.remove(i);
+        if app.config.zone > i {
+            app.config.zone -= 1;
+        }
+        app.editing_zone = i.saturating_sub(1);
+    } else if earlier {
+        app.config.zones.swap(i - 1, i);
+        app.config.zone = match app.config.zone {
+            z if z == i => i - 1,
+            z if z == i - 1 => i,
+            z => z,
+        };
+        app.editing_zone = i - 1;
+    }
+    if changed || remove || earlier {
+        app.apply();
     }
 }
 
@@ -251,7 +344,7 @@ fn provisioning(app: &mut App, ui: &mut egui::Ui) {
 
     heading(ui, &p, "JSON export");
     note(ui, &p, "Saves your servers and nodes to share. Usernames, passwords and unit IDs are left out.");
-    if ui.add_enabled(!app.cards.is_empty(), egui::Button::new("Export node file…")).clicked() {
+    if ui.add_enabled(!app.config.servers.is_empty(), egui::Button::new("Export node file…")).clicked() {
         save_file(app);
     }
 }
@@ -322,7 +415,11 @@ fn tones(app: &mut App, ui: &mut egui::Ui) {
     let mut changed = ui.checkbox(&mut c.talk_permit, "Talk permit tone").changed();
     changed |= ui.checkbox(&mut c.talk_deny, "Talk deny tone").changed();
     changed |= ui.checkbox(&mut c.courtesy_tone, "Courtesy tone").changed();
-    note(ui, &p, "The courtesy tone plays on servers with accurate busy detection. None of these are transmitted.");
+    ui.indent("courtesy tone", |ui| {
+        let only = egui::Checkbox::new(&mut c.courtesy_active_only, "Only on the active channel");
+        changed |= ui.add_enabled(c.courtesy_tone, only).changed();
+    });
+    note(ui, &p, "The courtesy tone plays on servers with accurate busy detection. The active channel is the transmit node, or the one scan has stopped on. None of these are transmitted.");
 
     heading(ui, &p, "MDC1200 (sent over the air)");
     if app.config.servers.is_empty() {

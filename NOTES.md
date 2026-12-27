@@ -56,3 +56,7 @@
   safety cases, MDC decoded from a recording made by the server. Not yet
   checked: busy, scan and follow with real traffic, real audio devices, the
   tones by ear, MDC on a radio.
+- Zones: the app builds cards, and so connections, only for the active zone.
+  Changing zone while connected ends those calls and connects the new zone's.
+- The mic opens 80 ms after the permit tone has finished playing, so the tone is
+  not sent over the air. Not yet checked on real audio hardware.

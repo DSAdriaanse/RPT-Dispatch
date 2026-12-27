@@ -9,9 +9,11 @@ pub type Frame = [i16; 160];
 const SILENCE: Frame = [0; 160];
 /// Silence after a closing ID, so it is not clipped.
 const TAIL_FRAMES: usize = 5;
-/// Frames held silent while the permit tone plays locally (160 ms).
-const PERMIT_FRAMES: usize = 8;
-
+/// The mic stays shut while the permit tone plays, and this much longer (80 ms)
+/// for the speaker and microphone buffers to clear.
+const GUARD_FRAMES: usize = 4;
+/// Give up waiting for the tone after this long, if the speaker has stalled.
+const TONE_LIMIT: usize = 20;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Mdc {
     pub begin: bool,
@@ -37,7 +39,9 @@ pub struct Transmission {
     script: VecDeque<Frame>,
     /// Play the permit tone once the script has run.
     permit: bool,
-    silent: usize,
+    /// While the tone is being waited for: frames waited so far.
+    waiting: Option<usize>,
+    guard: usize,
     closing: bool,
 }
 
@@ -56,7 +60,7 @@ impl Transmission {
             script.extend(std::iter::repeat_n(SILENCE, mdc_settings.pre_delay_ms.min(2000) as usize / 20));
             script.extend(frames(&mdc::burst(mdc::PTT_ID, mdc::ARG_BEGIN, mdc_settings.unit)));
         }
-        Transmission { mdc: mdc_settings, script, permit, silent: 0, closing: false }
+        Transmission { mdc: mdc_settings, script, permit, waiting: None, guard: 0, closing: false }
     }
 
     /// The input was released. Returns `false` if there is nothing left to send.
@@ -82,20 +86,28 @@ impl Transmission {
     }
 
     /// The next frame. The second value is `true` when the permit tone is due.
-    pub fn next(&mut self) -> (Step, bool) {
+    /// `tone_playing` says whether the speaker is still sounding it.
+    pub fn next(&mut self, tone_playing: bool) -> (Step, bool) {
         if let Some(frame) = self.script.pop_front() {
             return (Step::Send(Some(frame)), false);
         }
         if self.closing {
             return (Step::Done, false);
         }
-        let tone = std::mem::take(&mut self.permit);
-        if tone {
-            self.silent = PERMIT_FRAMES;
+        if std::mem::take(&mut self.permit) {
+            self.waiting = Some(0);
+            return (Step::Send(Some(SILENCE)), true);
         }
-        if self.silent > 0 {
-            self.silent -= 1;
-            return (Step::Send(Some(SILENCE)), tone);
+        if let Some(waited) = self.waiting {
+            if tone_playing && waited < TONE_LIMIT {
+                self.waiting = Some(waited + 1);
+                return (Step::Send(Some(SILENCE)), false);
+            }
+            (self.waiting, self.guard) = (None, GUARD_FRAMES);
+        }
+        if self.guard > 0 {
+            self.guard -= 1;
+            return (Step::Send(Some(SILENCE)), false);
         }
         (Step::Send(None), false)
     }
@@ -105,15 +117,18 @@ impl Transmission {
 mod tests {
     use super::*;
 
-    fn run(t: &mut Transmission) -> (usize, bool) {
-        let (mut scripted, mut tone) = (0, false);
+    /// Silent and data frames before the mic opens, with a tone that sounds for
+    /// `tone` frames.
+    fn run(t: &mut Transmission, tone: usize) -> (usize, bool) {
+        let (mut scripted, mut left, mut due) = (0, 0, false);
         loop {
-            match t.next() {
-                (Step::Send(Some(_)), due) => {
+            match t.next(left > 0) {
+                (Step::Send(Some(_)), start) => {
                     scripted += 1;
-                    tone |= due;
+                    left = if start { tone } else { left.saturating_sub(1) };
+                    due |= start;
                 }
-                _ => return (scripted, tone),
+                _ => return (scripted, due),
             }
         }
     }
@@ -122,18 +137,26 @@ mod tests {
     fn mic_opens_after_the_opening_id_and_permit_tone() {
         let mdc = Mdc { begin: true, end: true, unit: 7, pre_delay_ms: 300 };
         let mut t = Transmission::start(mdc, true);
-        // 15 frames of pre-delay, 9 of MDC, 8 of permit tone.
-        assert_eq!(run(&mut t), (32, true));
+        // 15 frames of pre-delay, 9 of MDC, the tone's start and 8 frames, the guard.
+        assert_eq!(run(&mut t, 8), (15 + 9 + 1 + 8 + GUARD_FRAMES, true));
         assert!(t.release());
-        let (closing, _) = run(&mut t);
+        let (closing, _) = run(&mut t, 0);
         assert_eq!(closing, 1 + 9 + TAIL_FRAMES);
-        assert_eq!(t.next(), (Step::Done, false));
+        assert_eq!(t.next(false), (Step::Done, false));
+    }
+
+    #[test]
+    fn a_late_tone_keeps_the_mic_shut_but_not_for_ever() {
+        let mut t = Transmission::start(Mdc::default(), true);
+        assert_eq!(run(&mut t, 12).0, 1 + 12 + GUARD_FRAMES);
+        let mut t = Transmission::start(Mdc::default(), true);
+        assert_eq!(run(&mut t, 1000).0, 1 + TONE_LIMIT + GUARD_FRAMES);
     }
 
     #[test]
     fn without_mdc_release_unkeys_at_once() {
         let mut t = Transmission::start(Mdc::default(), false);
-        assert_eq!(t.next(), (Step::Send(None), false));
+        assert_eq!(t.next(false), (Step::Send(None), false));
         assert!(!t.release());
     }
 }

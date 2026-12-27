@@ -57,6 +57,8 @@ pub struct Options {
     pub talk_permit: bool,
     pub talk_deny: bool,
     pub courtesy: bool,
+    /// Play it for the active node only: the one scan is on, else the transmit node.
+    pub courtesy_active_only: bool,
     pub follow: Follow,
     pub scan: bool,
     pub scan_resume: Resume,
@@ -75,6 +77,7 @@ impl Default for Options {
             talk_permit: true,
             talk_deny: true,
             courtesy: true,
+            courtesy_active_only: true,
             follow: Follow::Manual,
             scan: false,
             scan_resume: Resume::After(Duration::from_secs(3)),
@@ -200,6 +203,11 @@ fn level(options: &Options, selected: Option<u32>, id: u32) -> f32 {
     } else {
         10f32.powf(options.duck_db.min(0.0) / 20.0)
     }
+}
+
+/// Whether a node that has just cleared gets its courtesy tone.
+fn wants_courtesy(options: &Options, active: Option<u32>, id: u32) -> bool {
+    options.courtesy && (!options.courtesy_active_only || active == Some(id))
 }
 
 type Report = Box<dyn Fn(Update)>;
@@ -462,7 +470,7 @@ impl Worker {
 
         while let Some(s) = self.sending.as_mut().filter(|s| now >= s.next_frame) {
             s.next_frame += Duration::from_millis(20);
-            let (step, permit) = s.transmission.next();
+            let (step, permit) = s.transmission.next(self.audio.tone_playing());
             if permit {
                 self.audio.beep(tones::talk_permit());
                 self.audio.discard_mic();
@@ -532,7 +540,9 @@ impl Worker {
             if node.courtesy_at.is_some_and(|t| now >= t) {
                 node.courtesy_at = None;
                 let keyed_here = self.sending.as_ref().is_some_and(|s| s.node == id);
-                if audible && !node.busy && !keyed_here && self.start.options.courtesy {
+                let active = self.scanning.or(self.selected);
+                let wanted = wants_courtesy(&self.start.options, active, id);
+                if audible && !node.busy && !keyed_here && wanted {
                     let tone = tones::courtesy();
                     self.audio.beep(tone.into_iter().map(|s| (f32::from(s) * level) as i16).collect());
                 }
@@ -766,5 +776,16 @@ mod tests {
         assert!(!muted_by_transmit(None, 1, true));
         assert!(muted_by_transmit(Some(1), 1, true) && muted_by_transmit(Some(1), 2, true));
         assert!(muted_by_transmit(Some(1), 1, false) && !muted_by_transmit(Some(1), 2, false));
+    }
+
+    #[test]
+    fn courtesy_tone_is_for_the_active_node_unless_asked_otherwise() {
+        let mut options = Options::default();
+        assert!(wants_courtesy(&options, Some(1), 1));
+        assert!(!wants_courtesy(&options, Some(1), 2));
+        options.courtesy_active_only = false;
+        assert!(wants_courtesy(&options, Some(1), 2));
+        options.courtesy = false;
+        assert!(!wants_courtesy(&options, Some(1), 1));
     }
 }

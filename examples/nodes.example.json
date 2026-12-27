@@ -15,5 +15,9 @@
         { "number": "402", "name": "South", "scan": true }
       ]
     }
+  ],
+  "zones": [
+    { "name": "North", "nodes": ["401"] },
+    { "name": "South", "nodes": ["402"] }
   ]
 }

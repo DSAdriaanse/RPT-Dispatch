@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Config {
     pub servers: Vec<Server>,
+    /// Groups of nodes, like a radio's zones. With none, every node is shown.
+    pub zones: Vec<Zone>,
+    /// The active zone.
+    pub zone: usize,
     pub mic: Option<String>,
     pub speaker: Option<String>,
     pub volume: f32,
@@ -23,6 +27,7 @@ pub struct Config {
     pub talk_permit: bool,
     pub talk_deny: bool,
     pub courtesy_tone: bool,
+    pub courtesy_active_only: bool,
     pub follow: FollowMode,
     pub scanning: bool,
     /// Stay on the node the scan lands on, instead of moving on.
@@ -54,6 +59,14 @@ impl From<FollowMode> for Follow {
             FollowMode::Last => Follow::Last,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Zone {
+    pub name: String,
+    /// Members, as [`node_key`].
+    pub nodes: Vec<String>,
 }
 
 /// One repeater system. Everything here applies to all of its nodes.
@@ -108,6 +121,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             servers: Vec::new(),
+            zones: Vec::new(),
+            zone: 0,
             mic: None,
             speaker: None,
             volume: 1.0,
@@ -119,6 +134,7 @@ impl Default for Config {
             talk_permit: true,
             talk_deny: true,
             courtesy_tone: true,
+            courtesy_active_only: true,
             follow: FollowMode::Manual,
             scanning: false,
             scan_stop: false,
@@ -227,6 +243,10 @@ pub fn node_key(server: &Server, node: &Node) -> String {
 struct Shared {
     version: u32,
     servers: Vec<Server>,
+    /// Members are node numbers, or "host:port/number" where a number is on
+    /// more than one server.
+    #[serde(default)]
+    zones: Vec<Zone>,
 }
 
 impl Config {
@@ -256,7 +276,28 @@ impl Config {
                 })
             })
             .collect();
-        format!("{:#}\n", serde_json::json!({ "version": 1, "servers": servers }))
+        let numbers: Vec<(String, String)> = self
+            .servers
+            .iter()
+            .flat_map(|s| s.nodes.iter().map(move |n| (node_key(s, n), n.number.trim().to_string())))
+            .collect();
+        let zones: Vec<_> = self
+            .zones
+            .iter()
+            .map(|z| {
+                let members: Vec<&String> = z
+                    .nodes
+                    .iter()
+                    .filter_map(|key| {
+                        let (_, number) = numbers.iter().find(|(k, _)| k == key)?;
+                        let unique = numbers.iter().filter(|(_, n)| n == number).count() == 1;
+                        Some(if unique { number } else { key })
+                    })
+                    .collect();
+                serde_json::json!({ "name": z.name, "nodes": members })
+            })
+            .collect();
+        format!("{:#}\n", serde_json::json!({ "version": 1, "servers": servers, "zones": zones }))
     }
 
     /// Add or update servers from a shared file. Returns what was loaded.
@@ -271,6 +312,20 @@ impl Config {
         }
         if shared.servers.iter().any(|s| s.host.trim().is_empty() || s.nodes.is_empty()) {
             return Err("every server needs a host and at least one node".into());
+        }
+        let mut zones = shared.zones;
+        for member in zones.iter_mut().flat_map(|z| &mut z.nodes) {
+            let number = member.trim();
+            *member = match number.split_once('/') {
+                Some((place, n)) => format!("{}/{}", place.to_ascii_lowercase(), n.trim()),
+                // A bare number means the first server in the file that has it.
+                None => shared
+                    .servers
+                    .iter()
+                    .flat_map(|s| s.nodes.iter().map(move |n| (s, n)))
+                    .find(|(_, n)| n.number.trim() == number)
+                    .map_or_else(|| number.to_string(), |(s, n)| node_key(s, n)),
+            };
         }
         let mut loaded = Vec::new();
         for mut new in shared.servers {
@@ -308,7 +363,34 @@ impl Config {
                 None => self.servers.push(new),
             }
         }
+        for zone in zones.into_iter().filter(|z| !z.name.trim().is_empty()) {
+            match self.zones.iter_mut().find(|z| z.name == zone.name) {
+                Some(existing) => *existing = zone,
+                None => self.zones.push(zone),
+            }
+        }
         Ok(format!("Loaded {}", loaded.join(", ")))
+    }
+
+    /// The nodes of the active zone, as (server, node) positions.
+    pub fn visible(&self) -> Vec<(usize, usize)> {
+        let zone = self.zones.get(self.zone.min(self.zones.len().saturating_sub(1)));
+        self.servers
+            .iter()
+            .enumerate()
+            .flat_map(|(s, server)| server.nodes.iter().enumerate().map(move |(n, node)| (s, n, server, node)))
+            .filter(|(.., server, node)| zone.is_none_or(|z| z.nodes.contains(&node_key(server, node))))
+            .map(|(s, n, ..)| (s, n))
+            .collect()
+    }
+
+    /// A node's address or number was edited: keep it in its zones.
+    pub fn renamed(&mut self, from: &str, to: &str) {
+        for member in self.zones.iter_mut().flat_map(|z| &mut z.nodes) {
+            if member == from {
+                *member = to.to_string();
+            }
+        }
     }
 
     /// Read saved settings, including those of the single-node version.
@@ -455,6 +537,28 @@ mod tests {
         other.import(&text).unwrap();
         assert_eq!(other.servers[0].nodes.len(), 2);
         assert_eq!(other.servers[0].courtesy_delay_ms, 250);
+    }
+
+    #[test]
+    fn zones_choose_the_nodes_and_survive_export() {
+        let mut c = Config::default();
+        c.import(FILE).unwrap();
+        assert_eq!(c.visible().len(), 2);
+        let with_zones = FILE.replacen(
+            r#""version":1,"#,
+            r#""version":1,"zones":[{"name":"Main","nodes":["401"]},{"name":"South","nodes":["408"]}],"#,
+            1,
+        );
+        c.import(&with_zones).unwrap();
+        assert_eq!(c.visible(), [(0, 0)]);
+        c.zone = 1;
+        assert_eq!(c.visible(), [(0, 1)]);
+        c.renamed("pbx.example.org:4569/408", "pbx.example.org:4569/409");
+        c.servers[0].nodes[1].number = "409".into();
+        assert_eq!(c.visible(), [(0, 1)]);
+        let mut other = Config::default();
+        other.import(&c.export()).unwrap();
+        assert_eq!(other.zones[1].nodes, ["pbx.example.org:4569/409"]);
     }
 
     #[test]

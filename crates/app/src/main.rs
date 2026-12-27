@@ -95,12 +95,16 @@ pub struct App {
     /// The held button was drawn and still pressed this frame.
     pub hold_seen: bool,
     pub message: String,
+    /// Why the last press was refused, and when. Short-lived, main window only.
+    pub denied: Option<(String, Instant)>,
     events: VecDeque<String>,
     pub keypad: bool,
     pub dtmf: String,
     pub configure: Option<configure::Tab>,
-    /// The server shown in the configure dialog.
+    /// The server shown in the configure window.
     pub editing: usize,
+    /// The zone being edited there.
+    pub editing_zone: usize,
     pub mics: Vec<String>,
     pub speakers: Vec<String>,
     /// Settings changed and need saving.
@@ -137,11 +141,13 @@ impl App {
             holding: None,
             hold_seen: false,
             message: warning.unwrap_or_default(),
+            denied: None,
             events: VecDeque::new(),
             keypad,
             dtmf: String::new(),
             configure: None,
             editing: 0,
+            editing_zone: 0,
             mics,
             speakers,
             dirty: false,
@@ -171,13 +177,13 @@ impl App {
     /// Match the cards to the settings.
     fn rebuild(&mut self) {
         self.cards.clear();
-        for (s, server) in self.config.servers.iter().enumerate() {
-            for (n, node) in server.nodes.iter().enumerate() {
-                let next = self.ids.len() as u32 + 1;
-                let id = *self.ids.entry(node_key(server, node)).or_insert(next);
-                self.cards.push(Card { id, server: s, node: n });
-                self.live.entry(id).or_default();
-            }
+        self.config.zone = self.config.zone.min(self.config.zones.len().saturating_sub(1));
+        for (s, n) in self.config.visible() {
+            let server = &self.config.servers[s];
+            let next = self.ids.len() as u32 + 1;
+            let id = *self.ids.entry(node_key(server, &server.nodes[n])).or_insert(next);
+            self.cards.push(Card { id, server: s, node: n });
+            self.live.entry(id).or_default();
         }
         self.editing = self.editing.min(self.config.servers.len().saturating_sub(1));
         // Keep the transmit node if it still exists.
@@ -242,6 +248,7 @@ impl App {
             talk_permit: c.talk_permit,
             talk_deny: c.talk_deny,
             courtesy: c.courtesy_tone,
+            courtesy_active_only: c.courtesy_active_only,
             follow: c.follow.into(),
             scan: c.scanning,
             volume: c.volume,
@@ -294,21 +301,23 @@ impl App {
         }
     }
 
-    pub fn connect(&mut self, ctx: &egui::Context, id: u32) {
-        let Some(card) = self.card(id).cloned() else { return };
+    /// `false` if it could not start for want of a login.
+    pub fn connect(&mut self, ctx: &egui::Context, id: u32) -> bool {
+        let Some(card) = self.card(id).cloned() else { return false };
         let server = &self.config.servers[card.server];
         let ready = server.has_login() && self.passwords.get(&server.account()).is_some_and(|p| !p.is_empty());
         if !ready {
             self.message = format!("Enter the username and password for {}.", server.title());
             self.editing = card.server;
             self.configure = Some(configure::Tab::Servers);
-            return;
+            return false;
         }
         self.message.clear();
         self.dirty = true;
         let spec = self.spec(&card);
         self.live.entry(id).or_default().link = Some(Link::Connecting);
         self.start_engine(ctx).send(Command::Connect(spec));
+        true
     }
 
     pub fn disconnect(&mut self, id: u32) {
@@ -320,17 +329,15 @@ impl App {
 
     pub fn connect_all(&mut self, ctx: &egui::Context) {
         if self.cards.is_empty() {
-            self.message = "No nodes yet. Import a node file, or add a server.".into();
-            self.configure = Some(configure::Tab::Servers);
+            let zoned = !self.config.zones.is_empty();
+            self.message = if zoned { "This zone has no nodes." } else { "No nodes yet. Add a server." }.into();
+            self.configure = Some(if zoned { configure::Tab::Zones } else { configure::Tab::Servers });
             return;
         }
         let ids: Vec<u32> = self.cards.iter().map(|c| c.id).collect();
         for id in ids {
-            if !self.live[&id].active() {
-                self.connect(ctx, id);
-                if self.configure.is_some() {
-                    break;
-                }
+            if !self.live[&id].active() && !self.connect(ctx, id) {
+                break;
             }
         }
     }
@@ -360,6 +367,7 @@ impl App {
 
     /// Settings were edited: pass the changes on to the calls in progress.
     pub fn apply(&mut self) {
+        let selected = self.selected;
         self.rebuild();
         let gone: Vec<u32> =
             self.live.iter().filter(|(&id, l)| l.active() && self.card(id).is_none()).map(|(&id, _)| id).collect();
@@ -373,7 +381,30 @@ impl App {
         }
         let options = self.options();
         self.send(Command::Options(options));
+        if let Some(id) = self.selected.filter(|_| selected != self.selected) {
+            self.send(Command::Select(id));
+        }
         self.dirty = true;
+    }
+
+    /// Change zones, as on a radio: the old zone's calls end, and if any were up
+    /// the new zone's nodes are connected.
+    pub fn set_zone(&mut self, ctx: &egui::Context, zone: usize) {
+        if zone == self.config.zone || self.holding.is_some() {
+            return;
+        }
+        let connected = self.any_active();
+        self.config.zone = zone;
+        self.offer = None;
+        self.message.clear();
+        self.denied = None;
+        self.apply();
+        if let Some(name) = self.config.zones.get(self.config.zone).map(|z| z.name.clone()) {
+            self.record(format!("Zone: {name}"));
+        }
+        if connected && !self.cards.is_empty() {
+            self.connect_all(ctx);
+        }
     }
 
     pub fn import(&mut self, text: &str) {
@@ -451,6 +482,10 @@ impl App {
                     }
                     live.busy_since = busy.then(Instant::now);
                     live.busy = busy;
+                    // Whatever was in the way may be gone.
+                    if !busy {
+                        self.denied = None;
+                    }
                     if !busy && self.offer == Some(id) {
                         self.offer = None;
                     }
@@ -469,6 +504,9 @@ impl App {
                         Some(t) => self.record(format!("Transmit on {t}")),
                         None => self.record("Transmit ended"),
                     }
+                    if on.is_some() {
+                        self.denied = None;
+                    }
                     self.transmitting = on;
                     self.tx_since = on.map(|_| Instant::now());
                 }
@@ -476,7 +514,7 @@ impl App {
                     self.message = "Time-out: unkeyed. Release and press again.".into();
                     self.record("Time-out timer unkeyed the transmitter");
                 }
-                Update::Denied(why) => self.message = format!("Cannot transmit: {why}."),
+                Update::Denied(why) => self.denied = Some((format!("Cannot transmit: {why}."), Instant::now())),
                 Update::Text(id, t) => self.record(format!("{}: text: {t}", self.title(id))),
                 Update::Dtmf(id, d) => self.record(format!("{}: DTMF {d}", self.title(id))),
                 Update::Notice(n) => {
@@ -530,7 +568,8 @@ impl App {
     fn fit_window(&mut self, ctx: &egui::Context) {
         let wanted = match (self.config.only_active, self.keypad) {
             (false, _) => FULL_HEIGHT,
-            (true, false) => 600.0,
+            (true, false) if self.config.zones.is_empty() => 600.0,
+            (true, false) => 640.0,
             (true, true) => FULL_HEIGHT,
         };
         if wanted != self.height {
