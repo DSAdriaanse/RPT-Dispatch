@@ -157,6 +157,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     audio.play(&bytes.iter().map(|&b| ulaw::decode(b)).collect::<Vec<_>>());
                 }
                 Event::RemoteKeyed(on) => println!("{}", if on { "<<< node busy (receiving)" } else { "--- node clear" }),
+                // "L ..." is app_rpt's list of linked nodes, sent repeatedly.
+                Event::Text(t) if t == "L" || t.starts_with("L ") => {}
                 Event::Text(t) => println!("text from node: {t}"),
                 Event::Dtmf(d) => println!("DTMF from node: {d}"),
                 Event::Ended(reason) => println!("Call ended: {reason}"),

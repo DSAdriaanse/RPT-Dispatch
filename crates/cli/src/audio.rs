@@ -1,5 +1,4 @@
 //! Default microphone and speaker at 8 kHz, plus a test tone.
-//! Resampling is deliberately simple; the app will use a proper resampler.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -80,8 +79,12 @@ impl Audio {
     }
 }
 
+#[cfg(any(feature = "audio", test))]
+mod playback;
+
 #[cfg(feature = "audio")]
 mod device {
+    use super::playback::Playback;
     use super::Queue;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
@@ -120,18 +123,13 @@ mod device {
     {
         let channels = config.channels as usize;
         let rate = config.sample_rate.0;
-        let (mut acc, mut current) = (0u32, 0i16);
+        let mut playback = Playback::new(rate);
         Ok(device.build_output_stream(
             config,
             move |data: &mut [T], _| {
                 let mut queue = queue.lock().unwrap();
                 for frame in data.chunks_mut(channels) {
-                    acc += 8000;
-                    if acc >= rate {
-                        acc -= rate;
-                        current = queue.pop_front().unwrap_or(0);
-                    }
-                    frame.fill(T::from_sample(current));
+                    frame.fill(T::from_sample(playback.next(&mut queue)));
                 }
             },
             |e| eprintln!("speaker error: {e}"),
