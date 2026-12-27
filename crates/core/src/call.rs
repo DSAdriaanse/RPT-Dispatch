@@ -38,6 +38,8 @@ pub enum Event {
     RemoteKeyed(bool),
     Text(String),
     Dtmf(char),
+    /// Time for a ping to the server and back.
+    RoundTrip(Duration),
     Ended(String),
 }
 
@@ -297,6 +299,11 @@ impl Call {
                 }
             }
             (wire::IAX, iax::PING) => self.send_at(f.timestamp, wire::IAX, iax::PONG, Vec::new(), now),
+            (wire::IAX, iax::PONG) => {
+                // A pong carries the timestamp of our ping.
+                let ms = self.elapsed_ms(now).saturating_sub(f.timestamp);
+                self.events.push_back(Event::RoundTrip(Duration::from_millis(ms.into())));
+            }
             (wire::IAX, iax::LAGRQ) => self.send_at(f.timestamp, wire::IAX, iax::LAGRP, Vec::new(), now),
             (wire::IAX, iax::REJECT) | (wire::IAX, iax::HANGUP) => {
                 let cause = wire::find_ie(&f.body, ie::CAUSE)
@@ -307,6 +314,8 @@ impl Call {
             (wire::CONTROL, control::ANSWER) => {
                 if self.state == State::Setup {
                     self.state = State::Up;
+                    // Measure the link soon after connecting.
+                    self.next_ping = now + Duration::from_secs(1);
                     self.events.push_back(Event::Answered);
                     if self.cfg.explicit_key {
                         // Audio is continuous on such a link, so never infer

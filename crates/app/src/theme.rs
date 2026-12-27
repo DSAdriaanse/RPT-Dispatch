@@ -45,7 +45,7 @@ pub struct Palette {
     pub accent: Color32,
     pub transmit: Color32,
     pub border_width: f32,
-    high_contrast: bool,
+    pub high_contrast: bool,
 }
 
 const fn rgb(hex: u32) -> Color32 {

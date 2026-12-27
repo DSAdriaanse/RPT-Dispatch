@@ -26,6 +26,8 @@
   unconfirmed hold unkeys until a fresh press.
 - Explicit keying is the default. A dropped call is retried with backoff.
 - Layout is fixed: controls grey out, they do not appear or disappear.
+- The node display borrows its layout from the Ferrite firmware screen for the
+  Radtel RT-950 (layout idea only, no code).
 - Dark theme follows the Priority Watch console; high contrast is a light theme.
 - Checked on Linux, on a virtual screen, against a local Asterisk. Not yet
   checked: real audio devices, the Windows and macOS keychains, a live node.

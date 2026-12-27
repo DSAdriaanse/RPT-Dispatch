@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::{ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use asld_core::{ulaw, Call, Config, Event};
 use crate::audio::Audio;
 use crate::gate::Gate;
 use crate::log::Log;
+use crate::meters::Meters;
 
 #[derive(Debug, Clone)]
 pub struct Params {
@@ -66,6 +68,7 @@ pub enum Update {
 pub struct Session {
     commands: Sender<Command>,
     pub updates: Receiver<Update>,
+    pub meters: Arc<Meters>,
     done: Receiver<()>,
 }
 
@@ -75,16 +78,18 @@ impl Session {
         let (commands, command_rx) = mpsc::channel();
         let (update_tx, updates) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
+        let meters = Arc::new(Meters::default());
+        let shared = meters.clone();
         std::thread::spawn(move || {
             let report = move |u: Update| {
                 let _ = update_tx.send(u);
                 wake();
             };
-            let reason = run(params, command_rx, &report);
+            let reason = run(params, command_rx, &report, shared);
             report(Update::Ended(reason));
             let _ = done_tx.send(());
         });
-        Session { commands, updates, done }
+        Session { commands, updates, meters, done }
     }
 
     pub fn send(&self, command: Command) {
@@ -112,10 +117,11 @@ struct Worker<'a> {
     gate: Gate,
     audio: Audio,
     log: Log,
+    meters: Arc<Meters>,
     digits: VecDeque<char>,
 }
 
-fn run(params: Params, commands: Receiver<Command>, report: &dyn Fn(Update)) -> String {
+fn run(params: Params, commands: Receiver<Command>, report: &dyn Fn(Update), meters: Arc<Meters>) -> String {
     let log = match Log::open(params.log.as_deref()) {
         Ok(log) => log,
         Err(e) => {
@@ -129,7 +135,7 @@ fn run(params: Params, commands: Receiver<Command>, report: &dyn Fn(Update)) -> 
         report(Update::Notice(note.to_string()));
     }
     let gate = Gate::new(params.timeout);
-    let mut worker = Worker { params, commands, report, gate, audio, log, digits: VecDeque::new() };
+    let mut worker = Worker { params, commands, report, gate, audio, log, meters, digits: VecDeque::new() };
 
     let mut was_up = false;
     let mut delay = 2;
@@ -211,10 +217,12 @@ impl Worker<'_> {
         let mut reason = String::new();
         let mut buf = [0u8; 2048];
         self.digits.clear();
+        self.meters.reset_link();
 
         while !call.is_ended() {
             match socket.recv(&mut buf) {
                 Ok(n) => {
+                    self.meters.heard();
                     self.log.received(&buf[..n]);
                     call.handle_datagram(&buf[..n], Instant::now())
                 }
@@ -263,6 +271,7 @@ impl Worker<'_> {
             while call.is_keyed() && now >= next_frame {
                 next_frame += Duration::from_millis(20);
                 if let Some(frame) = self.audio.mic_frame() {
+                    self.meters.mic(&frame);
                     let encoded: Vec<u8> = frame.iter().map(|&s| ulaw::encode(s)).collect();
                     call.send_voice(&encoded, now);
                 }
@@ -287,7 +296,9 @@ impl Worker<'_> {
                         (self.report)(Update::Connected);
                     }
                     Event::Voice(bytes) => {
-                        self.audio.play(&bytes.iter().map(|&b| ulaw::decode(b)).collect::<Vec<_>>());
+                        let samples: Vec<i16> = bytes.iter().map(|&b| ulaw::decode(b)).collect();
+                        self.meters.rx(&samples);
+                        self.audio.play(&samples);
                     }
                     Event::RemoteKeyed(on) => {
                         self.log.note(if on { "<<< node busy (receiving)" } else { "--- node clear" });
@@ -300,6 +311,7 @@ impl Worker<'_> {
                     // "L ..." is app_rpt's list of linked nodes, sent repeatedly.
                     Event::Text(t) if t == "L" || t.starts_with("L ") || t.starts_with("!NEWKEY") => {}
                     Event::Text(t) => (self.report)(Update::Text(t)),
+                    Event::RoundTrip(time) => self.meters.set_round_trip(time.as_millis() as u32),
                     Event::Dtmf(d) => (self.report)(Update::Dtmf(d)),
                     Event::Ended(why) => {
                         self.log.note(&format!("Call ended: {why}"));

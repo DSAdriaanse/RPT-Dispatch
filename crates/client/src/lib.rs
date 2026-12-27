@@ -3,7 +3,9 @@
 pub mod audio;
 pub mod gate;
 pub mod log;
+mod meters;
 mod session;
 
 pub use asld_core::Config;
+pub use meters::Meters;
 pub use session::{Command, Params, Session, Update};

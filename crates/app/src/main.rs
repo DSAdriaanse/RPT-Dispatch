@@ -3,13 +3,15 @@
 // No console window behind the app on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod display;
 mod settings;
 mod theme;
 
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use asld_client::{audio, Command, Config, Params, Session, Update};
+use display::Reading;
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind};
 use settings::{NodeSettings, Settings};
 use theme::{semibold, Condition, Palette};
@@ -22,8 +24,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ASL Dispatch")
-            .with_inner_size([440.0, 720.0])
-            .with_min_inner_size([360.0, 520.0]),
+            .with_inner_size([440.0, 780.0])
+            .with_min_inner_size([380.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native("asl-dispatch", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
@@ -49,6 +51,15 @@ struct App {
     keyed: bool,
     /// The talk button was pressed while usable and has not been let go since.
     holding: bool,
+    /// When the current transmission began, and when the node became busy.
+    keyed_since: Option<Instant>,
+    busy_since: Option<Instant>,
+    /// When the last received transmission ended: clock time and instant.
+    last_heard: Option<(String, Instant)>,
+    /// The time-out of the current connection.
+    timeout: Duration,
+    /// Level shown on the meter, 0 to 1, falling gently.
+    level: f32,
     /// Why there is no connection, or what to watch out for.
     message: String,
     dtmf: String,
@@ -81,6 +92,11 @@ impl App {
             busy: false,
             keyed: false,
             holding: false,
+            keyed_since: None,
+            busy_since: None,
+            last_heard: None,
+            timeout: Duration::from_secs(180),
+            level: 0.0,
             message: warning.unwrap_or_default(),
             dtmf: String::new(),
             events: VecDeque::new(),
@@ -125,6 +141,8 @@ impl App {
         if let Some(path) = &log {
             self.record(format!("Diagnostic log: {}", path.display()));
         }
+        self.timeout = Duration::from_secs(node.timeout_s);
+        self.last_heard = None;
         let wake = ctx.clone();
         self.session = Some(Session::start(
             Params {
@@ -188,12 +206,18 @@ impl App {
                         self.record(if on { "Transmit" } else { "Transmit ended" });
                     }
                     self.keyed = on;
+                    self.keyed_since = if on { self.keyed_since.or_else(|| Some(Instant::now())) } else { None };
                 }
                 Update::TimedOut => {
                     self.message = "Time-out: unkeyed. Release and press again.".into();
                     self.record("Time-out timer unkeyed the transmitter");
                 }
                 Update::Busy(on) => {
+                    if self.busy && !on {
+                        let clock = chrono::Local::now().format("%H:%M:%S").to_string();
+                        self.last_heard = Some((clock, Instant::now()));
+                    }
+                    self.busy_since = on.then(Instant::now);
                     self.busy = on;
                     self.record(if on { "Receiving" } else { "Clear" });
                 }
@@ -270,24 +294,44 @@ impl App {
         });
     }
 
-    /// Painted at a fixed size, so no state can move what is below it.
-    fn tile(&mut self, ui: &mut egui::Ui) {
-        let p = self.palette();
+    /// Gather what the node display shows this frame.
+    fn reading(&mut self, ui: &egui::Ui) -> Reading {
         let condition = self.condition();
-        let tint = p.tint(condition);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 148.0), Sense::hover());
-        let painter = ui.painter().with_clip_rect(rect);
-        let width = if self.settings.high_contrast { 3.0 } else { 1.0 };
-        painter.rect(rect, CornerRadius::same(12), tint.fill, Stroke::new(width, tint.border), StrokeKind::Inside);
-        let at = |y: f32| egui::pos2(rect.center().x, rect.top() + y);
-        let number = if self.settings.node.is_empty() { "---" } else { &self.settings.node };
-        painter.text(at(46.0), Align2::CENTER_CENTER, number, semibold(48.0), p.text);
-        if let Some(node) = self.settings.nodes.get(&self.settings.node) {
-            painter.text(at(86.0), Align2::CENTER_CENTER, &node.name, egui::FontId::proportional(16.0), p.muted);
+        let meters = self.session.as_ref().map(|s| s.meters.clone());
+        let (rx, mic) = meters.as_ref().map(|m| m.take_peaks()).unwrap_or_default();
+        let peak = if self.keyed { mic } else { rx };
+        let fall = ui.input(|i| i.stable_dt).min(0.1) * 1.5;
+        self.level = display::level(peak).max(self.level - fall);
+        if self.session.is_some() {
+            // The meter and timers move on their own.
+            ui.ctx().request_repaint_after(Duration::from_millis(66));
+        } else {
+            self.level = 0.0;
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        let pill = egui::Rect::from_center_size(at(119.0), egui::vec2(170.0, 28.0));
-        painter.rect(pill, CornerRadius::same(14), tint.fill, Stroke::new(width, tint.border), StrokeKind::Inside);
-        painter.text(pill.center(), Align2::CENTER_CENTER, condition.word(), semibold(14.0), tint.text);
+        let node = self.settings.nodes.get(&self.settings.node).cloned().unwrap_or_default();
+        let since = match condition {
+            Condition::Transmitting => self.keyed_since,
+            Condition::Receiving => self.busy_since,
+            _ => None,
+        };
+        let connected = meters.filter(|_| self.status == Condition::Clear);
+        Reading {
+            condition,
+            number: self.settings.node.clone(),
+            name: node.name,
+            elapsed: since.map(|t| t.elapsed()),
+            transmitted: self.keyed_since.map(|t| t.elapsed()),
+            timeout: if self.session.is_some() { self.timeout } else { Duration::from_secs(node.timeout_s) },
+            level: self.level,
+            round_trip_ms: connected.as_ref().and_then(|m| m.round_trip_ms()),
+            stalled: connected.as_ref().and_then(|m| m.silent_ms()).is_some_and(|ms| ms > 3000),
+            connected: connected.is_some(),
+            accurate_busy: node.accurate_busy,
+            volume: self.settings.volume,
+            logging: self.settings.diagnostic_log,
+            last_heard: self.last_heard.as_ref().map(|(clock, at)| (clock.clone(), at.elapsed())),
+        }
     }
 
     /// Room for two lines is always kept.
@@ -314,7 +358,7 @@ impl App {
         let p = self.palette();
         let enabled = self.connected();
         let tint = p.tint(Condition::Transmitting);
-        let size = egui::vec2(ui.available_width(), 96.0);
+        let size = egui::vec2(ui.available_width(), 84.0);
         let sense = if enabled { Sense::CLICK | Sense::DRAG } else { Sense::hover() };
         let (rect, response) = ui.allocate_exact_size(size, sense);
 
@@ -594,7 +638,8 @@ impl eframe::App for App {
         egui::Panel::top("header").frame(header).show(ui, |ui| self.header(ui));
         let page = egui::Frame::new().fill(p.page).inner_margin(16.0);
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
-            self.tile(ui);
+            let reading = self.reading(ui);
+            display::show(ui, &self.palette(), &reading);
             self.notice(ui);
             self.talk(ui);
             ui.add_space(6.0);

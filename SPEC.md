@@ -112,7 +112,7 @@ Linux needs a udev rule to give the user access to the device.
 Proposed direction: a calm modern dispatch console, where the screen stays quiet until a node needs attention.
 
 - **Modes:** dark (default) and high contrast.
-- **Layout:** a grid of node tiles with large numbers and names, and one obvious transmit banner.
+- **Node display:** laid out like a handheld radio screen: state and timer bar, node number at the top right, large repeater name, link, busy mode, volume and log indicators, an audio level meter and a time-out bar. A grid of smaller tiles comes with multi-node.
 - **Color means state only:** green receiving, red transmitting, amber scan or warning, grey disconnected.
 - **High contrast:** a light theme: white background, black text, heavy black borders, strong state colors.
 - **Style:** follows the Priority Watch console: slate background, rounded cards, a tinted status card.
