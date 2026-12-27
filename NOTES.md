@@ -25,3 +25,10 @@
 
 ## Next
 - Owner tests on node 401: connect, hear traffic, key, speak, DTMF, busy message.
+
+## Busy detection results (node 408)
+- `--explicit-key` (number "0", name "0<user>") works: the node sends RADIO_KEY.
+- The key stayed on about 3.8 s after the owner unkeyed, through the courtesy
+  tone, so it follows the transmitter. Likely cause (from source, untested):
+  `guilinkdefault` defaults to on. Try `guilinkdefault = 0` in rpt.conf.
+- Transmit in explicit-key mode is not yet tested on a live node.
