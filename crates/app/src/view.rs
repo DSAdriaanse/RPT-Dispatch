@@ -25,9 +25,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     let page = egui::Frame::new().fill(p.page).inner_margin(egui::Margin::symmetric(16, 12));
     egui::CentralPanel::default().frame(page).show(ui, |ui| {
-        if !app.config.zones.is_empty() {
-            zone_row(app, ui);
-        }
+        view_row(app, ui);
         if app.cards.is_empty() {
             empty(app, ui);
         } else if app.config.only_active {
@@ -259,30 +257,68 @@ fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// The zone knob: step through zones, or pick one.
-fn zone_row(app: &mut App, ui: &mut egui::Ui) {
+/// The zone knob, where there are zones, and the switch between the two views.
+fn view_row(app: &mut App, ui: &mut egui::Ui) {
+    let zones = !app.config.zones.is_empty();
+    ui.horizontal(|ui| {
+        ui.set_height(30.0);
+        const SWITCH: f32 = 112.0;
+        let gap = ui.spacing().item_spacing.x;
+        if zones {
+            zone_picker(app, ui, ui.available_width() - SWITCH - gap);
+        } else {
+            ui.add_space((ui.available_width() - SWITCH).max(0.0));
+        }
+        view_switch(app, ui, egui::vec2(SWITCH, 30.0));
+    });
+}
+
+/// All nodes, or one.
+fn view_switch(app: &mut App, ui: &mut egui::Ui, size: egui::Vec2) {
+    let p = app.palette();
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let half = egui::vec2(rect.width() / 2.0, rect.height());
+    ui.painter().rect(rect, CornerRadius::same(6), p.field, Stroke::new(1.0, p.line), StrokeKind::Inside);
+    for (i, (single, name, hint)) in
+        [(false, "All", "Show all nodes"), (true, "One", "Show the transmit node only")].into_iter().enumerate()
+    {
+        let side = Rect::from_min_size(rect.min + egui::vec2(i as f32 * half.x, 0.0), half);
+        let response = ui.interact(side, ui.scope_id().with(("view", i)), Sense::click()).on_hover_text(hint);
+        let on = app.config.only_active == single;
+        if on {
+            ui.painter().rect_filled(side.shrink(2.0), CornerRadius::same(5), p.accent);
+        }
+        let color = if on { Color32::WHITE } else { p.muted };
+        ui.painter().text(side.center(), Align2::CENTER_CENTER, name, semibold(13.0), color);
+        if response.clicked() && !on {
+            app.config.only_active = single;
+            app.apply();
+        }
+    }
+}
+
+/// Step through zones, or pick one, in `width`.
+fn zone_picker(app: &mut App, ui: &mut egui::Ui, width: f32) {
     let count = app.config.zones.len();
     let mut zone = app.config.zone.min(count - 1);
-    let names: Vec<String> = app.config.zones.iter().map(|z| format!("Zone · {}", z.name)).collect();
-    ui.horizontal(|ui| {
-        let step = egui::vec2(36.0, 30.0);
-        if ui.add_sized(step, egui::Button::new("◀")).clicked() {
-            zone = (zone + count - 1) % count;
-        }
-        let width = ui.available_width() - step.x - ui.spacing().item_spacing.x;
-        egui::ComboBox::from_id_salt("zone")
-            .width(width)
-            .truncate()
-            .selected_text(RichText::new(&names[zone]).font(semibold(14.0)))
-            .show_ui(ui, |ui| {
-                for (i, name) in names.iter().enumerate() {
-                    ui.selectable_value(&mut zone, i, name);
-                }
-            });
-        if ui.add_sized(step, egui::Button::new("▶")).clicked() {
-            zone = (zone + 1) % count;
-        }
-    });
+    let names: Vec<String> = app.config.zones.iter().map(|z| z.name.clone()).collect();
+    let step = egui::vec2(36.0, 30.0);
+    if ui.add_sized(step, egui::Button::new("◀")).clicked() {
+        zone = (zone + count - 1) % count;
+    }
+    let width = width - 2.0 * (step.x + ui.spacing().item_spacing.x);
+    egui::ComboBox::from_id_salt("zone")
+        .width(width)
+        .truncate()
+        .selected_text(RichText::new(&names[zone]).font(semibold(14.0)))
+        .show_ui(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                ui.selectable_value(&mut zone, i, name);
+            }
+        });
+    if ui.add_sized(step, egui::Button::new("▶")).clicked() {
+        zone = (zone + 1) % count;
+    }
     let ctx = ui.ctx().clone();
     app.set_zone(&ctx, zone);
 }

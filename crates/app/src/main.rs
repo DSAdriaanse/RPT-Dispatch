@@ -657,7 +657,6 @@ impl App {
     fn fit_window(&mut self, ctx: &egui::Context) {
         let wanted = match (self.config.only_active, self.keypad) {
             (false, _) => FULL_HEIGHT,
-            (true, false) if self.config.zones.is_empty() => 600.0,
             (true, false) => 640.0,
             (true, true) => FULL_HEIGHT,
         };
