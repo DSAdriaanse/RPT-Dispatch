@@ -13,20 +13,29 @@ pub struct Log {
     /// Received audio since the last summary: frames, loudest sample, first seen.
     audio: Option<(u32, i16, Instant)>,
     last_audio: Instant,
+    /// Which node the lines that follow belong to.
+    tag: String,
 }
 
 impl Log {
     pub fn open(path: Option<&Path>) -> io::Result<Self> {
         let file = path.map(File::create).transpose()?.map(LineWriter::new);
         let now = Instant::now();
-        Ok(Log { file, start: now, audio: None, last_audio: now })
+        Ok(Log { file, start: now, audio: None, last_audio: now, tag: String::new() })
+    }
+
+    pub fn set_tag(&mut self, tag: &str) {
+        if self.file.is_some() && self.tag != tag {
+            self.tag = tag.to_string();
+        }
     }
 
     pub fn note(&mut self, text: &str) {
         let t = self.start.elapsed().as_secs_f32();
         if let Some(f) = &mut self.file {
             // A full disk must not interrupt the call.
-            let _ = writeln!(f, "{t:9.3}  {text}");
+            let gap = if self.tag.is_empty() { "" } else { " " };
+            let _ = writeln!(f, "{t:9.3}  {}{gap}{text}", self.tag);
         }
     }
 
@@ -65,6 +74,8 @@ impl Log {
         let stopped = self.last_audio.elapsed() > Duration::from_millis(300);
         if stopped || since.elapsed() >= Duration::from_secs(1) {
             self.audio = None;
+            // The summary may cover more than one node.
+            self.set_tag("");
             self.note(&format!("<- audio {frames} frames, peak {peak} of 32767"));
             if stopped {
                 self.note("<- audio stops");

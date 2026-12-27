@@ -1,16 +1,45 @@
 //! Microphone and speaker at 8 kHz, plus a test tone and courtesy tone.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
+
+use crate::tones;
+use playback::Jitter;
 
 type Queue = Arc<Mutex<VecDeque<i16>>>;
 
+/// Everything heard from the speaker, summed at 8 kHz.
+#[derive(Default)]
+struct Mixer {
+    /// Received audio per node, with its gain.
+    sources: BTreeMap<u32, (Jitter, f32)>,
+    /// Locally generated tones, played one after another.
+    tones: VecDeque<i16>,
+    /// The talk-deny tone sounds for as long as this is set.
+    deny: bool,
+    deny_phase: u32,
+    volume: f32,
+}
+
+impl Mixer {
+    #[cfg(any(feature = "audio", test))]
+    fn next(&mut self) -> i16 {
+        let mut sum = 0.0;
+        for (jitter, gain) in self.sources.values_mut() {
+            sum += f32::from(jitter.next()) * *gain;
+        }
+        sum += f32::from(self.tones.pop_front().unwrap_or(0));
+        if self.deny {
+            sum += f32::from(tones::deny_sample(self.deny_phase));
+            self.deny_phase = self.deny_phase.wrapping_add(1);
+        }
+        (sum * self.volume).clamp(-32768.0, 32767.0) as i16
+    }
+}
+
 pub struct Audio {
     mic: Queue,
-    speaker: Queue,
-    /// Locally generated tones, mixed over received audio.
-    beeps: Queue,
-    volume: std::cell::Cell<f32>,
+    mixer: Arc<Mutex<Mixer>>,
     tone: bool,
     phase: std::cell::Cell<u32>,
     note: Option<String>,
@@ -24,9 +53,7 @@ impl Audio {
         #[allow(unused_mut)]
         let mut audio = Audio {
             mic: Queue::default(),
-            speaker: Queue::default(),
-            beeps: Queue::default(),
-            volume: std::cell::Cell::new(1.0),
+            mixer: Arc::new(Mutex::new(Mixer { volume: 1.0, ..Mixer::default() })),
             tone,
             phase: Default::default(),
             note: None,
@@ -35,12 +62,8 @@ impl Audio {
         };
         #[cfg(feature = "audio")]
         {
-            let queues = device::Queues {
-                mic: audio.mic.clone(),
-                speaker: audio.speaker.clone(),
-                beeps: audio.beeps.clone(),
-            };
-            let (streams, problems) = device::open(queues, !tone, mic_name, speaker_name);
+            let (streams, problems) =
+                device::open(audio.mic.clone(), audio.mixer.clone(), !tone, mic_name, speaker_name);
             audio._streams = streams;
             if !problems.is_empty() {
                 audio.note = Some(problems.join(" "));
@@ -85,31 +108,39 @@ impl Audio {
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.volume.set(volume.clamp(0.0, 2.0));
+        self.mixer.lock().unwrap().volume = volume.clamp(0.0, 2.0);
     }
 
-    pub fn play(&self, samples: &[i16]) {
-        let volume = self.volume.get();
-        let mut queue = self.speaker.lock().unwrap();
-        queue.extend(samples.iter().map(|&s| (s as f32 * volume) as i16));
-        // Cap latency at half a second.
-        while queue.len() > 4000 {
-            queue.pop_front();
+    /// Set one source's gain; 0 silences it.
+    pub fn set_gain(&self, source: u32, gain: f32) {
+        let mut mixer = self.mixer.lock().unwrap();
+        let entry = mixer.sources.entry(source).or_default();
+        if entry.1 == 0.0 && gain > 0.0 {
+            // Do not play what arrived while it was silent.
+            entry.0.clear();
+        }
+        entry.1 = gain;
+    }
+
+    pub fn play(&self, source: u32, samples: &[i16]) {
+        if let Some((jitter, _)) = self.mixer.lock().unwrap().sources.get_mut(&source) {
+            jitter.push(samples);
         }
     }
 
-    /// The app's own courtesy tone: two short notes, never transmitted.
-    pub fn courtesy_tone(&self) {
-        let volume = self.volume.get();
-        let mut beeps = self.beeps.lock().unwrap();
-        beeps.clear();
-        for hz in [880.0f32, 660.0] {
-            beeps.extend((0..560).map(|i| {
-                // 5 ms fades avoid clicks.
-                let edge = (i.min(559 - i) as f32 / 40.0).min(1.0);
-                ((i as f32 / 8000.0 * hz * std::f32::consts::TAU).sin() * 5000.0 * edge * volume) as i16
-            }));
-        }
+    pub fn remove(&self, source: u32) {
+        self.mixer.lock().unwrap().sources.remove(&source);
+    }
+
+    /// Play a local tone. It is never transmitted.
+    pub fn beep(&self, samples: Vec<i16>) {
+        let mut mixer = self.mixer.lock().unwrap();
+        mixer.tones.clear();
+        mixer.tones.extend(samples);
+    }
+
+    pub fn set_deny(&self, on: bool) {
+        self.mixer.lock().unwrap().deny = on;
     }
 }
 
@@ -125,23 +156,17 @@ pub fn devices() -> (Vec<String>, Vec<String>) {
     }
 }
 
-#[cfg(any(feature = "audio", test))]
 mod playback;
 
 #[cfg(feature = "audio")]
 mod device {
-    use super::playback::Playback;
-    use super::Queue;
+    use super::playback::Resampler;
+    use super::{Mixer, Queue};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
+    use std::sync::{Arc, Mutex};
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-    pub struct Queues {
-        pub mic: Queue,
-        pub speaker: Queue,
-        pub beeps: Queue,
-    }
 
     pub fn names() -> (Vec<String>, Vec<String>) {
         let host = cpal::default_host();
@@ -152,19 +177,20 @@ mod device {
 
     /// Opens what it can; the speaker still works if the microphone does not.
     pub fn open(
-        queues: Queues,
+        mic: Queue,
+        mixer: Arc<Mutex<Mixer>>,
         use_mic: bool,
         mic_name: Option<&str>,
         speaker_name: Option<&str>,
     ) -> (Vec<cpal::Stream>, Vec<String>) {
         let mut streams = Vec::new();
         let mut problems = Vec::new();
-        match speaker(&queues, speaker_name, &mut problems) {
+        match speaker(mixer, speaker_name, &mut problems) {
             Ok(s) => streams.push(s),
             Err(e) => problems.push(format!("No speaker ({e}).")),
         }
         if use_mic {
-            match microphone(&queues, mic_name, &mut problems) {
+            match microphone(mic, mic_name, &mut problems) {
                 Ok(s) => streams.push(s),
                 Err(e) => problems.push(format!("No microphone ({e}).")),
             }
@@ -187,26 +213,24 @@ mod device {
         Ok(default.ok_or("none found")?)
     }
 
-    fn speaker(queues: &Queues, name: Option<&str>, problems: &mut Vec<String>) -> Result<cpal::Stream> {
+    fn speaker(mixer: Arc<Mutex<Mixer>>, name: Option<&str>, problems: &mut Vec<String>) -> Result<cpal::Stream> {
         let host = cpal::default_host();
         let out = pick(name, host.output_devices()?, host.default_output_device(), problems)?;
         let config = out.default_output_config()?;
-        let (voice, beeps) = (queues.speaker.clone(), queues.beeps.clone());
         let stream = match config.sample_format() {
-            SampleFormat::F32 => output::<f32>(&out, &config.into(), voice, beeps)?,
-            SampleFormat::I16 => output::<i16>(&out, &config.into(), voice, beeps)?,
-            SampleFormat::U16 => output::<u16>(&out, &config.into(), voice, beeps)?,
+            SampleFormat::F32 => output::<f32>(&out, &config.into(), mixer)?,
+            SampleFormat::I16 => output::<i16>(&out, &config.into(), mixer)?,
+            SampleFormat::U16 => output::<u16>(&out, &config.into(), mixer)?,
             f => return Err(format!("unsupported speaker format {f}").into()),
         };
         stream.play()?;
         Ok(stream)
     }
 
-    fn microphone(queues: &Queues, name: Option<&str>, problems: &mut Vec<String>) -> Result<cpal::Stream> {
+    fn microphone(mic: Queue, name: Option<&str>, problems: &mut Vec<String>) -> Result<cpal::Stream> {
         let host = cpal::default_host();
         let device = pick(name, host.input_devices()?, host.default_input_device(), problems)?;
         let config = device.default_input_config()?;
-        let mic = queues.mic.clone();
         let stream = match config.sample_format() {
             SampleFormat::F32 => input::<f32>(&device, &config.into(), mic)?,
             SampleFormat::I16 => input::<i16>(&device, &config.into(), mic)?,
@@ -217,27 +241,19 @@ mod device {
         Ok(stream)
     }
 
-    fn output<T>(
-        device: &cpal::Device,
-        config: &cpal::StreamConfig,
-        voice: Queue,
-        beeps: Queue,
-    ) -> Result<cpal::Stream>
+    fn output<T>(device: &cpal::Device, config: &cpal::StreamConfig, mixer: Arc<Mutex<Mixer>>) -> Result<cpal::Stream>
     where
         T: SizedSample + FromSample<i16>,
     {
         let channels = config.channels as usize;
         let rate = config.sample_rate.0;
-        let mut playback = Playback::new(rate);
-        let mut tones = Playback::new(rate);
+        let mut resampler = Resampler::new(rate);
         Ok(device.build_output_stream(
             config,
             move |data: &mut [T], _| {
-                let mut voice = voice.lock().unwrap();
-                let mut beeps = beeps.lock().unwrap();
+                let mut mixer = mixer.lock().unwrap();
                 for frame in data.chunks_mut(channels) {
-                    let sample = playback.next(&mut voice).saturating_add(tones.next(&mut beeps));
-                    frame.fill(T::from_sample(sample));
+                    frame.fill(T::from_sample(resampler.next(|| mixer.next())));
                 }
             },
             |e| eprintln!("speaker error: {e}"),

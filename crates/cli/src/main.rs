@@ -2,9 +2,10 @@
 
 use std::io::BufRead;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-use asld_client::{Command, Config, Params, Session, Update};
+use asld_client::{Command, Config, Engine, Link, Mdc, Meters, NodeSpec, Options, Start, Update};
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 const USAGE: &str = "usage: asld-cli --host HOST --user NAME --node NUMBER [--port 4569] [--context NAME] [--tone] [--log FILE] [--voice-keyed]
@@ -64,28 +65,39 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     };
     let node = args.node.clone();
     println!("Connecting to node {node} at {}:{} ...", args.host, args.port);
-    let session = Session::start(
-        Params {
-            host: args.host,
-            port: args.port,
-            config: Config {
-                username: args.user,
-                secret,
-                node: args.node,
-                context: args.context,
-                explicit_key: args.explicit_key,
-            },
+    let options = Options { talk_permit: false, talk_deny: false, courtesy: false, ..Options::default() };
+    let engine = Engine::start(
+        Start {
             mic: None,
             speaker: None,
-            volume: 1.0,
             tone: args.tone,
             log: args.log.map(PathBuf::from),
-            timeout: TIMEOUT,
-            courtesy: false,
+            options,
             reconnect: false,
         },
         || {},
     );
+    engine.send(Command::Connect(NodeSpec {
+        id: 0,
+        label: format!("node {node}"),
+        host: args.host,
+        port: args.port,
+        config: Config {
+            username: args.user,
+            secret,
+            node: args.node,
+            context: args.context,
+            explicit_key: args.explicit_key,
+        },
+        timeout: TIMEOUT,
+        accurate_busy: false,
+        courtesy_delay: Duration::ZERO,
+        busy_lockout: false,
+        mdc: Mdc::default(),
+        scan: false,
+        muted: false,
+        meters: Arc::new(Meters::default()),
+    }));
 
     let (lines_tx, lines) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -102,33 +114,37 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         if connected {
             while let Ok(line) = lines.try_recv() {
-                session.send(match line.trim() {
+                engine.send(match line.trim() {
                     "" => Command::Toggle,
-                    "q" => Command::Hangup,
+                    "q" => {
+                        println!("Call ended: disconnected");
+                        return Ok(());
+                    }
                     text if text.starts_with('/') => Command::Note(text[1..].to_string()),
                     digits => Command::Dtmf(digits.to_string()),
                 });
             }
         }
-        let Ok(update) = session.updates.recv_timeout(Duration::from_millis(20)) else { continue };
+        let Ok(update) = engine.updates.recv_timeout(Duration::from_millis(20)) else { continue };
         match update {
-            Update::Connecting | Update::Reconnecting(_) => {}
-            Update::Connected => {
+            Update::Node(_, Link::Connected) => {
                 connected = true;
                 println!("Connected. Enter = key/unkey, digits = DTMF, q = quit.");
             }
-            Update::Transmit(true) => println!(">>> TRANSMITTING on {node} (Enter to stop)"),
-            Update::Transmit(false) => println!("--- receive"),
-            Update::TimedOut => println!("!!! time-out: unkeyed after {} s", TIMEOUT.as_secs()),
-            Update::Busy(true) => println!("<<< node busy (receiving)"),
-            Update::Busy(false) => println!("--- node clear"),
-            Update::Text(t) => println!("text from node: {t}"),
-            Update::Dtmf(d) => println!("DTMF from node: {d}"),
-            Update::Notice(n) => println!("{n}"),
-            Update::Ended(reason) => {
+            Update::Node(_, Link::Ended(reason)) => {
                 println!("Call ended: {reason}");
                 return Ok(());
             }
+            Update::Transmit(Some(_)) => println!(">>> TRANSMITTING on {node} (Enter to stop)"),
+            Update::Transmit(None) => println!("--- receive"),
+            Update::TimedOut => println!("!!! time-out: unkeyed after {} s", TIMEOUT.as_secs()),
+            Update::Busy(_, true) => println!("<<< node busy (receiving)"),
+            Update::Busy(_, false) => println!("--- node clear"),
+            Update::Text(_, t) => println!("text from node: {t}"),
+            Update::Dtmf(_, d) => println!("DTMF from node: {d}"),
+            Update::Denied(why) => println!("not transmitting: {why}"),
+            Update::Notice(n) => println!("{n}"),
+            _ => {}
         }
     }
 }

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "servers": [
+    {
+      "name": "Example Club",
+      "host": "your.server.example",
+      "port": 4569,
+      "timeout_s": 90,
+      "accurate_busy": false,
+      "courtesy_delay_ms": 0,
+      "busy_lockout": true,
+      "mdc": { "mode": "off", "pre_delay_ms": 300 },
+      "nodes": [
+        { "number": "401", "name": "North", "scan": true },
+        { "number": "402", "name": "South", "scan": true }
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ use crate::wire::{self, control, iax, ie, Full, Packet};
 
 const RETRY_FIRST: Duration = Duration::from_millis(500);
 const RETRY_LIMIT: u32 = 6;
-const PING_EVERY: Duration = Duration::from_secs(10);
+const PING_EVERY: Duration = Duration::from_secs(5);
 const DEAD_AFTER: Duration = Duration::from_secs(30);
 /// With explicit keying the node drops us after 10 s without a repeated key.
 const KEY_REPEAT: Duration = Duration::from_secs(2);
@@ -291,9 +291,7 @@ impl Call {
         match (f.kind, f.subclass) {
             (wire::IAX, iax::AUTHREQ) => self.answer_auth(&f.body, now),
             (wire::IAX, iax::ACCEPT) => {
-                let format = wire::find_ie(&f.body, ie::FORMAT)
-                    .and_then(|d| d.try_into().ok())
-                    .map(u32::from_be_bytes);
+                let format = wire::find_ie(&f.body, ie::FORMAT).and_then(|d| d.try_into().ok()).map(u32::from_be_bytes);
                 if format.is_some_and(|v| v != wire::FORMAT_ULAW) {
                     self.hangup(now);
                 }
@@ -328,9 +326,7 @@ impl Call {
                     }
                 }
             }
-            (wire::CONTROL, control::HANGUP | control::BUSY | control::CONGESTION) => {
-                self.end("node unavailable")
-            }
+            (wire::CONTROL, control::HANGUP | control::BUSY | control::CONGESTION) => self.end("node unavailable"),
             (wire::CONTROL, control::RADIO_KEY) => {
                 self.sends_radio_key = true;
                 self.set_busy(true);

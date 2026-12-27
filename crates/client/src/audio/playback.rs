@@ -1,34 +1,80 @@
-//! Converts received 8 kHz audio to the speaker's rate with a windowed-sinc
-//! low-pass, and holds back a little audio to ride out network jitter.
+//! Per-source jitter buffering, and a windowed-sinc low-pass that converts
+//! 8 kHz audio to the speaker's rate.
 
 use std::collections::VecDeque;
+#[cfg(any(feature = "audio", test))]
 use std::f64::consts::PI;
 
+#[cfg(any(feature = "audio", test))]
 const TAPS: usize = 32;
+#[cfg(any(feature = "audio", test))]
 /// Just under half of 8 kHz, as a fraction of the input rate.
 const CUTOFF: f64 = 0.45;
 /// 60 ms must be queued before playback starts, or restarts after running dry.
 const PREFILL: usize = 480;
 
-pub struct Playback {
-    rate: u32,
-    acc: u32,
-    history: [f32; TAPS],
+/// One source of received audio, holding a little back to ride out jitter.
+#[derive(Default)]
+pub struct Jitter {
+    queue: VecDeque<i16>,
     playing: bool,
     waited: u32,
 }
 
-impl Playback {
-    pub fn new(rate: u32) -> Self {
-        Playback { rate, acc: 0, history: [0.0; TAPS], playing: false, waited: 0 }
+impl Jitter {
+    pub fn push(&mut self, samples: &[i16]) {
+        self.queue.extend(samples);
+        // Cap latency at half a second.
+        while self.queue.len() > 4000 {
+            self.queue.pop_front();
+        }
     }
 
-    /// The next output sample, taking input from `queue` as needed.
-    pub fn next(&mut self, queue: &mut VecDeque<i16>) -> i16 {
+    pub fn clear(&mut self) {
+        self.queue.clear();
+        self.playing = false;
+        self.waited = 0;
+    }
+
+    pub fn next(&mut self) -> i16 {
+        if !self.playing {
+            // Short bursts, such as a courtesy tone, must still play.
+            if !self.queue.is_empty() {
+                self.waited += 1;
+            }
+            self.playing = self.queue.len() >= PREFILL || self.waited as usize >= PREFILL;
+            if !self.playing {
+                return 0;
+            }
+            self.waited = 0;
+        }
+        self.queue.pop_front().unwrap_or_else(|| {
+            self.playing = false;
+            0
+        })
+    }
+}
+
+/// Only real speakers need this.
+#[cfg(any(feature = "audio", test))]
+pub struct Resampler {
+    rate: u32,
+    acc: u32,
+    history: [f32; TAPS],
+}
+
+#[cfg(any(feature = "audio", test))]
+impl Resampler {
+    pub fn new(rate: u32) -> Self {
+        Resampler { rate, acc: 0, history: [0.0; TAPS] }
+    }
+
+    /// The next output sample, taking 8 kHz input from `input` as needed.
+    pub fn next(&mut self, mut input: impl FnMut() -> i16) -> i16 {
         self.acc += 8000;
         while self.acc >= self.rate {
             self.acc -= self.rate;
-            let sample = self.input(queue);
+            let sample = f32::from(input());
             self.history.copy_within(1.., 0);
             self.history[TAPS - 1] = sample;
         }
@@ -43,27 +89,6 @@ impl Playback {
             weight += sinc * window;
         }
         (sum / weight).round().clamp(-32768.0, 32767.0) as i16
-    }
-
-    fn input(&mut self, queue: &mut VecDeque<i16>) -> f32 {
-        if !self.playing {
-            // Short bursts, such as a courtesy tone, must still play.
-            if !queue.is_empty() {
-                self.waited += 1;
-            }
-            self.playing = queue.len() >= PREFILL || self.waited as usize >= PREFILL;
-            if !self.playing {
-                return 0.0;
-            }
-            self.waited = 0;
-        }
-        match queue.pop_front() {
-            Some(s) => s as f32,
-            None => {
-                self.playing = false;
-                0.0
-            }
-        }
     }
 }
 
@@ -84,10 +109,16 @@ mod tests {
 
     #[test]
     fn tone_passes_and_its_images_do_not() {
-        let mut queue: VecDeque<i16> =
-            (0..8000).map(|n| ((2.0 * PI * 1000.0 * n as f64 / 8000.0).sin() * 8000.0) as i16).collect();
-        let mut p = Playback::new(48000);
-        let out: Vec<i16> = (0..24000).map(|_| p.next(&mut queue)).collect();
+        let mut n = 0;
+        let mut r = Resampler::new(48000);
+        let out: Vec<i16> = (0..24000)
+            .map(|_| {
+                r.next(|| {
+                    n += 1;
+                    ((2.0 * PI * 1000.0 * n as f64 / 8000.0).sin() * 8000.0) as i16
+                })
+            })
+            .collect();
         let steady = &out[4800..];
         assert!((level(steady, 1000.0) - 8000.0).abs() < 400.0);
         assert!(level(steady, 7000.0) < 80.0, "image at 7 kHz");
@@ -96,9 +127,8 @@ mod tests {
 
     #[test]
     fn a_burst_shorter_than_the_prefill_still_plays() {
-        let mut queue: VecDeque<i16> = std::iter::repeat_n(8000, 160).collect();
-        let mut p = Playback::new(48000);
-        let loudest = (0..9600).map(|_| p.next(&mut queue)).max().unwrap();
-        assert!(loudest > 7000);
+        let mut j = Jitter::default();
+        j.push(&[8000; 160]);
+        assert_eq!((0..960).map(|_| j.next()).max(), Some(8000));
     }
 }

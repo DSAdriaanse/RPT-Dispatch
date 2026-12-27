@@ -2,22 +2,34 @@
 
 A native, open-source AllStarLink client that connects directly over IAX2.
 
-**Status:** phase 2, a single-node desktop app. See [SPEC.md](SPEC.md) and [NOTES.md](NOTES.md).
+**Status:** phase 3, a multi-node desktop app. See [SPEC.md](SPEC.md) and [NOTES.md](NOTES.md).
 
 ## The app
 
     cargo run --release -p asl-dispatch
 
-Enter the server, username, password and node number, then Connect. Hold the talk
-button with the mouse or a finger to transmit. Use a headset.
-Always on top is on the Setup tab.
+**Load your nodes.** Drop a node file on the window, or use CONFIGURE, Import node
+file. The format is in [examples/nodes.example.json](examples/nodes.example.json);
+it holds no usernames or passwords. Then enter your username and password under
+CONFIGURE, Servers, and press Connect all.
 
-The password is kept in the system keychain if you ask for that, never in the
-settings file. The Log tab can write a diagnostic file, next to the settings.
+**Talk.** Hold a node's TALK button, or the large one at the bottom for the node
+marked TX. Only one node is ever keyed. Use a headset.
 
-**Accurate busy detection** (Node tab) needs the repeater administrator to add
-`guilinkdefault = 0` to the node in `rpt.conf` and reload `app_rpt`. Without it,
-busy lasts through the courtesy tone and hang time.
+- **SCAN** plays one node at a time from those marked Scan. The TX node takes priority.
+- **DTMF** shows the keypad, which sends to the TX node.
+- **CONFIGURE** holds servers and nodes, audio, tones and MDC, general choices and the log.
+
+Time-out, accurate busy detection, courtesy tone delay, busy lockout and MDC1200
+are set once per server and apply to all its nodes. Passwords are kept in the
+system keychain if you ask for that, never in the settings file.
+
+**Accurate busy detection** needs the repeater administrator to add
+`guilinkdefault = 0` to every node in `rpt.conf` and reload `app_rpt`. Without
+it, busy lasts through the courtesy tone and hang time.
+
+**MDC1200** is heard on the air by everyone. It is off until you choose start,
+end or both and enter a four-digit unit ID.
 
 ## The command line
 

@@ -1,11 +1,18 @@
-//! Everything a front end needs for one node: socket, audio, keying and log.
+//! Everything a front end needs: connections, audio, keying, scan and log.
+
+#![cfg_attr(not(feature = "audio"), allow(dead_code, unused_imports))]
 
 pub mod audio;
+mod engine;
 pub mod gate;
 pub mod log;
+pub mod mdc;
 mod meters;
-mod session;
+mod scan;
+mod tones;
+mod tx;
 
 pub use asld_core::Config;
+pub use engine::{Command, Engine, Follow, Link, NodeSpec, Options, Start, Update};
 pub use meters::Meters;
-pub use session::{Command, Params, Session, Update};
+pub use tx::Mdc;

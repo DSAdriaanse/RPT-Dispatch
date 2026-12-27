@@ -57,6 +57,11 @@ impl Meters {
         Some(self.round_trip.load(Relaxed)).filter(|&ms| ms != u32::MAX)
     }
 
+    /// The link is silent for longer than pings every 5 s should ever leave it.
+    pub fn stalled(&self) -> bool {
+        self.silent_ms().is_some_and(|ms| ms > 8000)
+    }
+
     /// Time since anything arrived from the server.
     pub fn silent_ms(&self) -> Option<u64> {
         let heard = Some(self.heard.load(Relaxed)).filter(|&ms| ms != u64::MAX)?;

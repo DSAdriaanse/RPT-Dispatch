@@ -1,0 +1,361 @@
+//! The configure dialog: servers and their nodes, audio, tones and telemetry,
+//! general choices and the log.
+
+use asld_client::audio;
+use eframe::egui::{self, RichText};
+
+use crate::config::{FollowMode, MdcMode, Node, Server};
+use crate::theme::{semibold, Condition, Palette};
+use crate::{set_on_top, theme, App};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Servers,
+    Audio,
+    Tones,
+    General,
+    Log,
+}
+
+pub fn show(app: &mut App, ctx: &egui::Context) {
+    let Some(mut tab) = app.configure else { return };
+    let p = app.palette();
+    let screen = ctx.content_rect();
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::unique("configure")).show(ctx, |ui| {
+        ui.set_width((screen.width() - 56.0).min(400.0));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Configure").font(semibold(18.0)).color(p.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.button("Done").clicked();
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding.x = 7.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (t, name) in [
+                (Tab::Servers, "Servers"),
+                (Tab::Audio, "Audio"),
+                (Tab::Tones, "Tones & Telemetry"),
+                (Tab::General, "General"),
+                (Tab::Log, "Log"),
+            ] {
+                ui.selectable_value(&mut tab, t, name);
+            }
+        });
+        ui.separator();
+        // A fixed size, so the dialog does not jump between tabs.
+        let size = egui::vec2(ui.available_width(), (screen.height() - 190.0).max(200.0));
+        ui.allocate_ui(size, |ui| {
+            ui.set_min_size(size);
+            egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| match tab {
+                Tab::Servers => servers(app, ui),
+                Tab::Audio => sound(app, ui),
+                Tab::Tones => tones(app, ui),
+                Tab::General => general(app, ui),
+                Tab::Log => log(app, ui),
+            });
+        });
+    });
+    // `servers` may have moved to another tab or message; keep the choice here.
+    app.configure = (!close && !modal.should_close()).then_some(tab);
+}
+
+/// Ask for a node file and load it.
+pub fn pick_file(app: &mut App) {
+    if let Some(path) = rfd::FileDialog::new().add_filter("Node file", &["json"]).pick_file() {
+        app.import_file(&path);
+    }
+}
+
+fn note(ui: &mut egui::Ui, p: &Palette, text: &str) {
+    ui.label(RichText::new(text).size(12.0).color(p.muted));
+}
+
+fn heading(ui: &mut egui::Ui, p: &Palette, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).font(semibold(14.0)).color(p.text));
+}
+
+/// Right-click to paste, as well as Ctrl+V (Cmd+V on a Mac).
+fn paste_menu(field: &egui::Response) {
+    field.context_menu(|ui| {
+        if ui.button("Paste").clicked() {
+            field.request_focus();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            ui.close();
+        }
+    });
+}
+
+/// Pick which server the fields below belong to.
+fn server_box(app: &mut App, ui: &mut egui::Ui, id: &str) {
+    let names: Vec<String> = app.config.servers.iter().map(|s| s.title().to_string()).collect();
+    egui::ComboBox::from_id_salt(id)
+        .width(220.0)
+        .truncate()
+        .show_index(ui, &mut app.editing, names.len(), |i| names.get(i).cloned().unwrap_or_default());
+}
+
+fn servers(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    if !app.message.is_empty() {
+        ui.label(RichText::new(&app.message).size(13.0).color(p.tint(Condition::Waiting).text));
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Import node file…").clicked() {
+            pick_file(app);
+        }
+        if ui.button("Add server").clicked() {
+            app.config.servers.push(Server::default());
+            app.editing = app.config.servers.len() - 1;
+            app.apply();
+        }
+    });
+    if app.config.servers.is_empty() {
+        note(ui, &p, "A node file lists a club's servers and nodes. It can also be dropped on the window.");
+        return;
+    }
+    server_box(app, ui, "server");
+    let i = app.editing;
+    // Who and where you are cannot change under a call in progress.
+    let busy = app.cards.iter().any(|c| c.server == i && app.live[&c.id].active());
+    let mut server = app.config.servers[i].clone();
+    let account = server.account();
+    let mut password = app.passwords.get(&account).cloned().unwrap_or_default();
+    let mut changed = false;
+
+    heading(ui, &p, "Login");
+    ui.add_enabled_ui(!busy, |ui| {
+        egui::Grid::new("login").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+            let field = |text| egui::TextEdit::singleline(text).desired_width(230.0);
+            for (label, value) in [("Name", &mut server.name), ("Server", &mut server.host)] {
+                ui.label(label);
+                let box_ = ui.add(field(value));
+                paste_menu(&box_);
+                changed |= box_.changed();
+                ui.end_row();
+            }
+            ui.label("Port");
+            changed |= ui.add(egui::DragValue::new(&mut server.port).range(1..=65535)).changed();
+            ui.end_row();
+            ui.label("Username");
+            let box_ = ui.add(field(&mut server.user));
+            paste_menu(&box_);
+            changed |= box_.changed();
+            ui.end_row();
+            ui.label("Password");
+            let box_ = ui.add(field(&mut password).password(true));
+            paste_menu(&box_);
+            if box_.changed() {
+                app.passwords.insert(server.account(), password.clone());
+            }
+            ui.end_row();
+        });
+        changed |= ui.checkbox(&mut server.remember_password, "Remember password").changed();
+    });
+    if busy {
+        note(ui, &p, "Disconnect this server's nodes to change the login.");
+    }
+
+    heading(ui, &p, "Server settings (all nodes)");
+    ui.horizontal(|ui| {
+        ui.label("Time-out timer");
+        let value = egui::DragValue::new(&mut server.timeout_s).range(10..=600).suffix(" s");
+        changed |= ui.add(value).changed();
+    });
+    changed |= ui.checkbox(&mut server.accurate_busy, "Accurate busy detection").changed();
+    ui.indent("courtesy", |ui| {
+        ui.add_enabled_ui(server.accurate_busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Courtesy tone delay");
+                let value =
+                    egui::DragValue::new(&mut server.courtesy_delay_ms).range(0..=10_000).speed(10).suffix(" ms");
+                changed |= ui.add(value).changed();
+            });
+        });
+        note(
+            ui,
+            &p,
+            "Accurate busy needs guilinkdefault = 0 on every node in the repeater's rpt.conf. The delay \
+             lines the app's courtesy tone up with the repeater's.",
+        );
+    });
+    changed |= ui.checkbox(&mut server.busy_lockout, "Busy lockout (no transmit while receiving)").changed();
+
+    heading(ui, &p, "Nodes");
+    let mut remove = None;
+    ui.add_enabled_ui(!busy, |ui| {
+        for (n, node) in server.nodes.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                changed |= ui
+                    .add(egui::TextEdit::singleline(&mut node.number).desired_width(64.0).hint_text("Node"))
+                    .changed();
+                changed |=
+                    ui.add(egui::TextEdit::singleline(&mut node.name).desired_width(220.0).hint_text("Name")).changed();
+                if ui.button("✕").on_hover_text("Remove this node").clicked() {
+                    remove = Some(n);
+                }
+            });
+        }
+        if ui.button("Add node").clicked() {
+            server.nodes.push(Node::default());
+            changed = true;
+        }
+    });
+    if let Some(n) = remove {
+        server.nodes.remove(n);
+        changed = true;
+    }
+    ui.add_space(10.0);
+    let delete = ui.add_enabled(!busy, egui::Button::new("Remove this server")).clicked();
+
+    if delete {
+        app.forget_password(&account);
+        app.passwords.remove(&account);
+        app.config.servers.remove(i);
+        app.editing = 0;
+        app.apply();
+    } else if changed {
+        let renamed = server.account() != account;
+        if renamed {
+            // Never carry one server's password over to another.
+            app.passwords.remove(&server.account());
+        }
+        if !server.remember_password && app.config.servers[i].remember_password {
+            app.forget_password(&account);
+        }
+        app.config.servers[i] = server;
+        app.apply();
+        if renamed {
+            app.load_passwords();
+        }
+    }
+}
+
+fn device_box(ui: &mut egui::Ui, label: &str, chosen: &mut Option<String>, devices: &[String]) -> bool {
+    let before = chosen.clone();
+    ui.label(label);
+    egui::ComboBox::from_id_salt(label)
+        .width(ui.available_width().min(340.0))
+        .truncate()
+        .selected_text(chosen.as_deref().unwrap_or("System default"))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(chosen, None, "System default");
+            for name in devices {
+                ui.selectable_value(chosen, Some(name.clone()), name);
+            }
+        });
+    *chosen != before
+}
+
+fn sound(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    let idle = !app.engine_running();
+    let mut changed = false;
+    ui.add_enabled_ui(idle, |ui| {
+        changed |= device_box(ui, "Microphone", &mut app.config.mic, &app.mics);
+        changed |= device_box(ui, "Speaker", &mut app.config.speaker, &app.speakers);
+        if ui.button("Look for devices again").clicked() {
+            (app.mics, app.speakers) = audio::devices();
+        }
+    });
+    if !idle {
+        note(ui, &p, "Disconnect all to change devices.");
+    }
+    ui.label("Receive volume");
+    changed |= ui.add(egui::Slider::new(&mut app.config.volume, 0.0..=2.0)).changed();
+    if changed {
+        app.apply();
+    }
+}
+
+fn tones(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    heading(ui, &p, "Tones you hear (all servers)");
+    let c = &mut app.config;
+    let mut changed = ui.checkbox(&mut c.talk_permit, "Talk permit tone").changed();
+    changed |= ui.checkbox(&mut c.talk_deny, "Talk deny tone").changed();
+    changed |= ui.checkbox(&mut c.courtesy_tone, "Courtesy tone").changed();
+    note(ui, &p, "The courtesy tone plays on servers with accurate busy detection. None of these are transmitted.");
+
+    heading(ui, &p, "MDC1200 (sent over the air)");
+    if app.config.servers.is_empty() {
+        note(ui, &p, "Add a server first.");
+    } else {
+        server_box(app, ui, "mdc server");
+        let mdc = &mut app.config.servers[app.editing].mdc;
+        ui.horizontal(|ui| {
+            ui.label("Send");
+            for (mode, name) in
+                [(MdcMode::Off, "Off"), (MdcMode::Bot, "Start"), (MdcMode::Eot, "End"), (MdcMode::Both, "Both")]
+            {
+                changed |= ui.selectable_value(&mut mdc.mode, mode, name).changed();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Unit ID");
+            let field = egui::TextEdit::singleline(&mut mdc.unit).char_limit(4).desired_width(60.0).hint_text("1A2B");
+            changed |= ui.add(field).changed();
+        });
+        if mdc.mode != MdcMode::Off && mdc.unit_id().is_none() {
+            let text = "Enter four hex digits (0-9, A-F). Nothing is sent until then.";
+            ui.label(RichText::new(text).size(12.0).color(p.tint(Condition::Waiting).text));
+        }
+        ui.horizontal(|ui| {
+            ui.label("Delay before the start ID");
+            let value = egui::DragValue::new(&mut mdc.pre_delay_ms).range(0..=2000).speed(10).suffix(" ms");
+            changed |= ui.add(value).changed();
+        });
+    }
+    if changed {
+        app.apply();
+    }
+}
+
+fn general(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    let mut changed = ui.checkbox(&mut app.config.only_active, "Only show active node").changed();
+    if ui.checkbox(&mut app.config.keep_keypad_open, "Leave DTMF keypad open").changed() {
+        app.keypad = app.config.keep_keypad_open;
+        changed = true;
+    }
+    if ui.checkbox(&mut app.config.high_contrast, "High contrast (light)").changed() {
+        theme::apply(ui.ctx(), app.config.high_contrast);
+        changed = true;
+    }
+    if ui.checkbox(&mut app.config.always_on_top, "Always on top").changed() {
+        set_on_top(ui.ctx(), app.config.always_on_top);
+        changed = true;
+    }
+    heading(ui, &p, "When another node has traffic");
+    for (mode, name) in [
+        (FollowMode::Manual, "Keep transmit where I put it"),
+        (FollowMode::Ask, "Ask before moving transmit"),
+        (FollowMode::Last, "Move transmit to the last node heard"),
+    ] {
+        changed |= ui.radio_value(&mut app.config.follow, mode, name).changed();
+    }
+    note(ui, &p, "Transmit never moves while the talk button is held.");
+    if changed {
+        app.apply();
+    }
+}
+
+fn log(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    let idle = !app.engine_running();
+    let saved =
+        ui.add_enabled(idle, egui::Checkbox::new(&mut app.config.diagnostic_log, "Write a diagnostic log file"));
+    if saved.changed() {
+        app.dirty = true;
+    }
+    if !idle {
+        note(ui, &p, "Disconnect all to change this.");
+    }
+    egui::ScrollArea::vertical().id_salt("events").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+        for line in app.events() {
+            ui.label(RichText::new(line).monospace().size(12.0));
+        }
+    });
+}

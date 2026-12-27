@@ -88,7 +88,13 @@ pub fn show(ui: &mut egui::Ui, p: &Palette, r: &Reading) {
     let chip = Rect::from_min_size(egui::pos2(left, row(43.0)), egui::vec2(34.0, 18.0));
     painter.rect_filled(chip, CornerRadius::same(4), p.accent);
     painter.text(chip.center(), Align2::CENTER_CENTER, "ASL", semibold(11.0), Color32::WHITE);
-    painter.text(egui::pos2(chip.right() + 8.0, chip.center().y), Align2::LEFT_CENTER, "IAX2 · µ-law", mono(12.0), p.muted);
+    painter.text(
+        egui::pos2(chip.right() + 8.0, chip.center().y),
+        Align2::LEFT_CENTER,
+        "IAX2 · µ-law",
+        mono(12.0),
+        p.muted,
+    );
     let node = if r.number.is_empty() { "NODE ---".to_string() } else { format!("NODE {}", r.number) };
     painter.text(egui::pos2(right, chip.center().y), Align2::RIGHT_CENTER, node, semibold(16.0), p.text);
 

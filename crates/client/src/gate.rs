@@ -26,6 +26,11 @@ impl Gate {
         Gate { timeout, pressed: false, confirm_by: None, keyed_since: None, locked: false }
     }
 
+    /// The limit for the next transmission.
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
     /// The input is down. With `confirm_within`, this must be called again
     /// within that time or the transmitter unkeys.
     pub fn press(&mut self, now: Instant, confirm_within: Option<Duration>) {

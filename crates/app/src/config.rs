@@ -1,0 +1,410 @@
+//! Saved settings: servers, the nodes on each, and app-wide choices. Passwords
+//! are never written here; they go to the system keychain.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use asld_client::{Follow, Mdc};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub servers: Vec<Server>,
+    pub mic: Option<String>,
+    pub speaker: Option<String>,
+    pub volume: f32,
+    pub high_contrast: bool,
+    pub always_on_top: bool,
+    pub diagnostic_log: bool,
+    pub only_active: bool,
+    pub keep_keypad_open: bool,
+    pub talk_permit: bool,
+    pub talk_deny: bool,
+    pub courtesy_tone: bool,
+    pub follow: FollowMode,
+    pub scanning: bool,
+    /// The transmit node, as [`node_key`].
+    pub transmit: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FollowMode {
+    #[default]
+    Manual,
+    Ask,
+    Last,
+}
+
+impl From<FollowMode> for Follow {
+    fn from(mode: FollowMode) -> Follow {
+        match mode {
+            FollowMode::Manual => Follow::Manual,
+            FollowMode::Ask => Follow::Ask,
+            FollowMode::Last => Follow::Last,
+        }
+    }
+}
+
+/// One repeater system. Everything here applies to all of its nodes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Server {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub remember_password: bool,
+    pub timeout_s: u64,
+    /// The repeater has `guilinkdefault = 0`, so busy follows real traffic and
+    /// the app plays the courtesy tone.
+    pub accurate_busy: bool,
+    /// Extra wait before the courtesy tone, to match the repeater's own.
+    pub courtesy_delay_ms: u64,
+    pub busy_lockout: bool,
+    pub mdc: MdcSettings,
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MdcMode {
+    #[default]
+    Off,
+    Bot,
+    Eot,
+    Both,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MdcSettings {
+    pub mode: MdcMode,
+    /// Four hex digits.
+    pub unit: String,
+    pub pre_delay_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Node {
+    pub number: String,
+    pub name: String,
+    pub scan: bool,
+    pub muted: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            servers: Vec::new(),
+            mic: None,
+            speaker: None,
+            volume: 1.0,
+            high_contrast: false,
+            always_on_top: false,
+            diagnostic_log: false,
+            only_active: false,
+            keep_keypad_open: false,
+            talk_permit: true,
+            talk_deny: true,
+            courtesy_tone: true,
+            follow: FollowMode::Manual,
+            scanning: false,
+            transmit: None,
+        }
+    }
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Server {
+            name: String::new(),
+            host: String::new(),
+            port: 4569,
+            user: String::new(),
+            remember_password: true,
+            timeout_s: 180,
+            accurate_busy: false,
+            courtesy_delay_ms: 0,
+            busy_lockout: true,
+            mdc: MdcSettings::default(),
+            nodes: Vec::new(),
+        }
+    }
+}
+
+impl Default for MdcSettings {
+    fn default() -> Self {
+        MdcSettings { mode: MdcMode::Off, unit: String::new(), pre_delay_ms: 300 }
+    }
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Node { number: String::new(), name: String::new(), scan: true, muted: false }
+    }
+}
+
+impl MdcSettings {
+    pub fn unit_id(&self) -> Option<u16> {
+        let text = self.unit.trim();
+        (text.len() == 4 && text.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| u16::from_str_radix(text, 16).ok())
+            .flatten()
+    }
+
+    /// Nothing is sent without a valid unit ID.
+    pub fn for_engine(&self) -> Mdc {
+        let Some(unit) = self.unit_id() else { return Mdc::default() };
+        Mdc {
+            begin: matches!(self.mode, MdcMode::Bot | MdcMode::Both),
+            end: matches!(self.mode, MdcMode::Eot | MdcMode::Both),
+            unit,
+            pre_delay_ms: self.pre_delay_ms,
+        }
+    }
+}
+
+impl Server {
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_s.clamp(10, 600))
+    }
+
+    /// The keychain account: one password per user per server.
+    pub fn account(&self) -> String {
+        format!("{}@{}:{}", self.user.trim(), self.host.trim(), self.port)
+    }
+
+    pub fn has_login(&self) -> bool {
+        !self.host.trim().is_empty() && !self.user.trim().is_empty()
+    }
+
+    pub fn title(&self) -> &str {
+        match self.name.trim() {
+            "" if self.host.is_empty() => "New server",
+            "" => &self.host,
+            name => name,
+        }
+    }
+
+    fn same_place(&self, other: &Server) -> bool {
+        self.host.trim().eq_ignore_ascii_case(other.host.trim()) && self.port == other.port
+    }
+}
+
+impl Node {
+    pub fn title(&self) -> String {
+        match self.name.trim() {
+            "" => format!("Node {}", self.number),
+            name => name.to_string(),
+        }
+    }
+}
+
+/// Identifies a node across edits and restarts.
+pub fn node_key(server: &Server, node: &Node) -> String {
+    format!("{}:{}/{}", server.host.trim().to_ascii_lowercase(), server.port, node.number.trim())
+}
+
+/// A file of servers and nodes to load, such as one a club hands out. It holds
+/// no usernames or passwords.
+#[derive(Deserialize)]
+struct Shared {
+    version: u32,
+    servers: Vec<Server>,
+}
+
+impl Config {
+    /// Add or update servers from a shared file. Returns what was loaded.
+    pub fn import(&mut self, text: &str) -> Result<String, String> {
+        let text = text.trim_start_matches('\u{feff}');
+        let shared: Shared = serde_json::from_str(text).map_err(|e| format!("not a node file ({e})"))?;
+        if shared.version != 1 {
+            return Err(format!("file version {} is not supported", shared.version));
+        }
+        if shared.servers.is_empty() {
+            return Err("the file lists no servers".into());
+        }
+        if shared.servers.iter().any(|s| s.host.trim().is_empty() || s.nodes.is_empty()) {
+            return Err("every server needs a host and at least one node".into());
+        }
+        let mut loaded = Vec::new();
+        for mut new in shared.servers {
+            new.host = new.host.trim().to_string();
+            new.nodes.retain(|n| !n.number.trim().is_empty());
+            let mut seen = BTreeMap::new();
+            new.nodes.retain(|n| seen.insert(n.number.trim().to_string(), ()).is_none());
+            new.timeout_s = new.timeout_s.clamp(10, 600);
+            // A shared file never says who you are.
+            new.user.clear();
+            loaded.push(format!("{} ({} nodes)", new.title(), new.nodes.len()));
+
+            let found = self
+                .servers
+                .iter()
+                .position(|s| s.same_place(&new))
+                .or_else(|| self.servers.iter().position(|s| !new.name.is_empty() && s.name == new.name));
+            match found {
+                Some(i) => {
+                    // Keep what is personal: login, unit ID and scan choices.
+                    let old = &self.servers[i];
+                    new.user = old.user.clone();
+                    new.remember_password = old.remember_password;
+                    if new.mdc.unit.is_empty() {
+                        new.mdc.unit = old.mdc.unit.clone();
+                    }
+                    for node in &mut new.nodes {
+                        if let Some(before) = old.nodes.iter().find(|n| n.number == node.number) {
+                            node.scan = before.scan;
+                            node.muted = before.muted;
+                        }
+                    }
+                    self.servers[i] = new;
+                }
+                None => self.servers.push(new),
+            }
+        }
+        Ok(format!("Loaded {}", loaded.join(", ")))
+    }
+
+    /// Read saved settings, including those of the single-node version.
+    fn parse(text: &str) -> Result<Config, serde_json::Error> {
+        let value: serde_json::Value = serde_json::from_str(text)?;
+        let single = value.get("servers").is_none() && value.get("host").is_some();
+        let mut config: Config = serde_json::from_value(value.clone())?;
+        if single {
+            let old: Single = serde_json::from_value(value)?;
+            config.servers.extend(old.server());
+        }
+        Ok(config)
+    }
+
+    /// The settings, and a warning if a file exists but cannot be used.
+    pub fn load() -> (Config, Option<String>) {
+        let Some(path) = folder().map(|f| f.join("settings.json")) else {
+            return (Config::default(), None);
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match Self::parse(&text) {
+                Ok(config) => (config, None),
+                Err(e) => {
+                    // Keep the unreadable file rather than saving over it.
+                    let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+                    (Config::default(), Some(format!("Settings were unreadable and set aside: {e}")))
+                }
+            },
+            Err(_) => (Config::default(), None),
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(folder) = folder() else { return Ok(()) };
+        std::fs::create_dir_all(&folder)?;
+        let text = serde_json::to_string_pretty(self)?;
+        std::fs::write(folder.join("settings.json"), text)
+    }
+}
+
+/// Settings as the single-node version saved them.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Single {
+    host: String,
+    port: u16,
+    user: String,
+    node: String,
+    remember_password: bool,
+    nodes: BTreeMap<String, SingleNode>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SingleNode {
+    name: String,
+    timeout_s: u64,
+    accurate_busy: bool,
+}
+
+impl Single {
+    fn server(mut self) -> Option<Server> {
+        if self.host.trim().is_empty() {
+            return None;
+        }
+        if !self.node.trim().is_empty() {
+            self.nodes.entry(self.node.trim().to_string()).or_default();
+        }
+        // The node in use speaks for the server.
+        let current = self.nodes.get(self.node.trim());
+        Some(Server {
+            host: self.host.trim().to_string(),
+            port: if self.port == 0 { 4569 } else { self.port },
+            user: self.user,
+            remember_password: self.remember_password,
+            timeout_s: current.map_or(180, |n| if n.timeout_s == 0 { 180 } else { n.timeout_s }),
+            accurate_busy: self.nodes.values().any(|n| n.accurate_busy),
+            nodes: self.nodes.into_iter().map(|(number, n)| Node { number, name: n.name, ..Node::default() }).collect(),
+            ..Server::default()
+        })
+    }
+}
+
+/// The folder for settings and logs.
+pub fn folder() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "ASL Dispatch").map(|d| d.config_dir().to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = r#"{"version":1,"servers":[{"name":"Club","host":"pbx.example.org","port":4569,
+        "timeout_s":90,"accurate_busy":true,"courtesy_delay_ms":250,"busy_lockout":true,
+        "mdc":{"mode":"off","pre_delay_ms":300},
+        "nodes":[{"number":"401","name":"Pinal","scan":true},{"number":"408","name":"Tucson"}]}]}"#;
+
+    #[test]
+    fn single_node_settings_carry_over() {
+        let old = r#"{"host":"pbx.example.org","port":4569,"user":"kx","node":"408","volume":1.5,
+            "remember_password":true,"nodes":{"408":{"name":"Tucson 600","timeout_s":90,"accurate_busy":true}}}"#;
+        let c = Config::parse(old).unwrap();
+        assert_eq!(c.volume, 1.5);
+        let s = &c.servers[0];
+        assert_eq!((s.user.as_str(), s.timeout_s, s.accurate_busy), ("kx", 90, true));
+        assert_eq!(s.account(), "kx@pbx.example.org:4569");
+        assert_eq!(s.nodes[0].name, "Tucson 600");
+    }
+
+    #[test]
+    fn import_updates_a_server_and_keeps_the_login() {
+        let mut c = Config::default();
+        c.import(FILE).unwrap();
+        c.servers[0].user = "kx".into();
+        c.servers[0].mdc.unit = "1A2B".into();
+        c.servers[0].nodes[0].scan = false;
+        c.import(FILE).unwrap();
+        assert_eq!(c.servers.len(), 1);
+        let s = &c.servers[0];
+        assert_eq!((s.user.as_str(), s.mdc.unit.as_str(), s.nodes[0].scan), ("kx", "1A2B", false));
+        assert_eq!((s.timeout_s, s.courtesy_delay_ms, s.nodes.len()), (90, 250, 2));
+    }
+
+    #[test]
+    fn import_rejects_what_it_cannot_use() {
+        let mut c = Config::default();
+        assert!(c.import("{}").is_err());
+        assert!(c.import(r#"{"version":2,"servers":[]}"#).is_err());
+        assert!(c.import(r#"{"version":1,"servers":[{"host":""}]}"#).is_err());
+        assert!(c.servers.is_empty());
+    }
+
+    #[test]
+    fn mdc_needs_four_hex_digits() {
+        let mut m = MdcSettings { mode: MdcMode::Both, unit: "12".into(), pre_delay_ms: 0 };
+        assert_eq!(m.for_engine(), Mdc::default());
+        m.unit = "bEEF".into();
+        assert!(m.for_engine().begin && m.for_engine().unit == 0xBEEF);
+    }
+}

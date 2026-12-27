@@ -40,3 +40,19 @@
   as soon as the voice ended and sent no courtesy tone audio. The app should
   then play its own courtesy tone.
 - Transmit and a long key hold work in explicit-key mode (owner, 2026-12-27).
+
+## Phase 3 (multi-node)
+- `engine.rs` runs every call on one thread with one microphone, one speaker and
+  one transmit path, so only one node can be keyed.
+- Logins to a server are made one at a time: Asterisk can refuse several
+  outstanding logins for one user ("Unauthenticated call limit reached").
+- Settings are per server. Settings from the single-node version carry over.
+- MDC1200 encoder is our own. The mdc-encode-decode library is GPL version 2
+  only, which cannot be combined with GPL-3.0, so none of it is included. Its
+  decoder was used locally to test ours.
+- Exact bit timing matters at 8 kHz: with it the test decoder read 64 of 64
+  bursts, without it about 9 in 10.
+- Checked on Linux against a local Asterisk (no app_rpt): five nodes, keying
+  safety cases, MDC decoded from a recording made by the server. Not yet
+  checked: busy, scan and follow with real traffic, real audio devices, the
+  tones by ear, MDC on a radio.
