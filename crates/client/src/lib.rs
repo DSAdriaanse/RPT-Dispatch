@@ -15,4 +15,5 @@ mod tx;
 pub use asld_core::Config;
 pub use engine::{Command, Engine, Follow, Link, NodeSpec, Options, Start, Update};
 pub use meters::Meters;
+pub use scan::Resume;
 pub use tx::Mdc;

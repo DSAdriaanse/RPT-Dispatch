@@ -74,7 +74,12 @@ fn top(app: &mut App, ui: &mut egui::Ui) {
             app.apply();
         }
         if toggle(ui, &p, "CONFIGURE", app.configure.is_some(), width).clicked() {
-            app.configure = Some(configure::Tab::Servers);
+            if app.configure.is_some() {
+                // Already open, perhaps behind another window: bring it up.
+                ui.ctx().send_viewport_cmd_to(configure::viewport(), egui::ViewportCommand::Focus);
+            } else {
+                app.configure = Some(configure::Tab::Servers);
+            }
         }
     });
 }
@@ -339,7 +344,11 @@ fn node_card(app: &mut App, ui: &mut egui::Ui, card: &Card) {
     let (left, right) = (rect.left() + 12.0, rect.right() - 12.0);
     let y = rect.top() + 19.0;
     painter.text(egui::pos2(left, y), Align2::LEFT_CENTER, &node.number, FontId::monospace(14.0), p.muted);
-    let word = if scan_held { "▶ SCAN" } else { condition.word() };
+    let word = match (scan_held, app.config.scan_stop) {
+        (false, _) => condition.word(),
+        (true, false) => "▶ SCAN",
+        (true, true) => "■ STOPPED",
+    };
     let state = match elapsed {
         Some(t) => format!("{word} {}:{:02}", t.as_secs() / 60, t.as_secs() % 60),
         None => word.to_string(),

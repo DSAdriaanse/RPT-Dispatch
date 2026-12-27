@@ -16,7 +16,8 @@ Build a native, open-source AllStarLink client for Windows, macOS and Linux that
 | Simultaneous connections | 12 nodes stay connected at once; dropping one does not disturb the others |
 | Simultaneous receive | Active nodes are mixed, each with its own volume, mute and activity light |
 | Transmit selection | Exactly one node is marked for transmit; PTT never keys more than one |
-| Scan | Plays one active node at a time; the transmit node has priority; 3 s hang time |
+| Scan | Plays one active node at a time; the transmit node has priority; either moves on after an adjustable dwell time (3 s default) or stops on the active node |
+| Ducking | Outside scan, nodes other than the transmit node play lower by a set amount (-6 dB default) |
 | DTMF | Keypad and saved command buttons send to the transmit node |
 | Audio mode | While transmitting, mute all nodes (default, simplex) or only the node being sent to |
 | Provisioning | A Provisioning tab imports and exports the node file; an export holds no logins or unit IDs |
@@ -116,7 +117,7 @@ Proposed direction: a calm modern dispatch console, where the screen stays quiet
 
 - **Modes:** dark (default) and high contrast.
 - **Node display:** laid out like a handheld radio screen: state and timer bar, node number at the top right, large repeater name, link, busy mode, volume and log indicators, an audio level meter and a time-out bar. With several nodes, each is a card in one vertical stack with its own talk button, under a strip of server-wide settings. Only show active node replaces the stack with the radio screen and a node list.
-- **Main buttons:** DTMF, SCAN and CONFIGURE. The keypad is hidden until asked for.
+- **Main buttons:** DTMF, SCAN and CONFIGURE, which opens a separate window. The keypad is hidden until asked for.
 - **Color means state only:** green receiving, red transmitting, amber scan or warning, grey disconnected.
 - **High contrast:** a light theme: white background, black text, heavy black borders, strong state colors.
 - **Style:** follows the Priority Watch console: slate background, rounded cards, a tinted status card.
@@ -202,7 +203,6 @@ After phase 6, an optional server that lets outside users work the nodes from a 
 **Open decisions**
 
 - [ ] Interface toolkit (suggested: egui or Slint)
-- [ ] Scan hang time and priority behavior
 - [ ] Whether a clicked link should also offer to move transmit selection
 - [ ] Which DTMF command buttons ship in the profile
 - [ ] Code signing for Windows and macOS releases

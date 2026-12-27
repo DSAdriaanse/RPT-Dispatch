@@ -16,7 +16,7 @@ use crate::audio::Audio;
 use crate::gate::Gate;
 use crate::log::Log;
 use crate::meters::Meters;
-use crate::scan::Scan;
+use crate::scan::{Resume, Scan};
 use crate::tones;
 use crate::tx::{Mdc, Step, Transmission};
 
@@ -59,6 +59,10 @@ pub struct Options {
     pub courtesy: bool,
     pub follow: Follow,
     pub scan: bool,
+    pub scan_resume: Resume,
+    /// Without scan, how far other nodes sit below the transmit node, in dB
+    /// (zero or negative).
+    pub duck_db: f32,
     pub volume: f32,
     /// While transmitting, silence every node (simplex) rather than only the
     /// one being sent to.
@@ -73,6 +77,8 @@ impl Default for Options {
             courtesy: true,
             follow: Follow::Manual,
             scan: false,
+            scan_resume: Resume::After(Duration::from_secs(3)),
+            duck_db: -6.0,
             volume: 1.0,
             mute_all: true,
         }
@@ -184,6 +190,16 @@ fn is_lost(reason: &str) -> bool {
 /// `keyed` is the node being transmitted to, if any.
 fn muted_by_transmit(keyed: Option<u32>, id: u32, mute_all: bool) -> bool {
     keyed.is_some_and(|k| mute_all || k == id)
+}
+
+/// A node's gain when it is heard. Scan plays one node at a time, at full
+/// level; otherwise nodes other than the transmit node are ducked.
+fn level(options: &Options, selected: Option<u32>, id: u32) -> f32 {
+    if options.scan || selected == Some(id) {
+        1.0
+    } else {
+        10f32.powf(options.duck_db.min(0.0) / 20.0)
+    }
 }
 
 type Report = Box<dyn Fn(Update)>;
@@ -487,9 +503,16 @@ impl Worker {
     /// Scan, decide what is audible and play due courtesy tones.
     fn listen(&mut self, now: Instant) {
         if self.start.options.scan {
-            let busy: Vec<u32> =
-                self.nodes.values().filter(|n| n.busy && n.spec.scan && !n.spec.muted).map(|n| n.spec.id).collect();
-            let held = self.scan.step(now, &busy, self.selected);
+            let group = || {
+                self.nodes
+                    .values()
+                    .filter(|n| matches!(&n.state, State::Active(a) if a.call.is_up()))
+                    .filter(|n| n.spec.scan && !n.spec.muted)
+            };
+            let eligible: Vec<u32> = group().map(|n| n.spec.id).collect();
+            let busy: Vec<u32> = group().filter(|n| n.busy).map(|n| n.spec.id).collect();
+            let resume = self.start.options.scan_resume;
+            let held = self.scan.step(now, &eligible, &busy, self.selected, resume);
             if held != self.scanning {
                 self.scanning = held;
                 (self.report)(Update::Scanning(held));
@@ -503,13 +526,15 @@ impl Worker {
         let ids: Vec<u32> = self.nodes.keys().copied().collect();
         for id in ids {
             let audible = self.audible(id);
+            let level = level(&self.start.options, self.selected, id);
             let Some(node) = self.nodes.get_mut(&id) else { continue };
-            self.audio.set_gain(id, if audible { 1.0 } else { 0.0 });
+            self.audio.set_gain(id, if audible { level } else { 0.0 });
             if node.courtesy_at.is_some_and(|t| now >= t) {
                 node.courtesy_at = None;
                 let keyed_here = self.sending.as_ref().is_some_and(|s| s.node == id);
                 if audible && !node.busy && !keyed_here && self.start.options.courtesy {
-                    self.audio.beep(tones::courtesy());
+                    let tone = tones::courtesy();
+                    self.audio.beep(tone.into_iter().map(|s| (f32::from(s) * level) as i16).collect());
                 }
             }
         }
@@ -723,6 +748,17 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_nodes_are_ducked_except_while_scanning() {
+        let mut o = Options::default();
+        assert_eq!(level(&o, Some(1), 1), 1.0);
+        assert!((level(&o, Some(1), 2) - 0.501).abs() < 0.001);
+        o.scan = true;
+        assert_eq!(level(&o, Some(1), 2), 1.0);
+        (o.scan, o.duck_db) = (false, 0.0);
+        assert_eq!(level(&o, Some(1), 2), 1.0);
+    }
 
     #[test]
     fn transmit_mutes_all_by_default_or_only_the_keyed_node() {

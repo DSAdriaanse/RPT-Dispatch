@@ -18,38 +18,44 @@ pub enum Tab {
     Log,
 }
 
+pub fn viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("configure")
+}
+
+/// The configure window, separate from the main one. Call every frame: it stays
+/// open only as long as it is drawn.
 pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut tab) = app.configure else { return };
-    let p = app.palette();
-    let screen = ctx.content_rect();
-    let mut close = false;
-    let modal = egui::Modal::new(egui::Id::unique("configure")).show(ctx, |ui| {
-        ui.set_width((screen.width() - 56.0).min(400.0));
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Configure").font(semibold(18.0)).color(p.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui.button("Done").clicked();
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title("ASL Dispatch · Configure")
+        .with_inner_size([500.0, 680.0])
+        .with_min_inner_size([380.0, 420.0]);
+    if app.config.always_on_top {
+        // Or it would open behind the main window.
+        builder = builder.with_window_level(egui::WindowLevel::AlwaysOnTop);
+    }
+    let close = ctx.show_viewport_immediate(viewport(), builder, |ui, _class| {
+        // Node files can be dropped here too.
+        for file in ui.input(|i| i.raw.dropped_files.clone()) {
+            app.import_file(file.path());
+        }
+        let page = egui::Frame::new().fill(app.palette().page).inner_margin(14.0);
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().button_padding.x = 7.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (t, name) in [
+                    (Tab::Servers, "Servers"),
+                    (Tab::Provisioning, "Provisioning"),
+                    (Tab::Audio, "Audio"),
+                    (Tab::Tones, "Tones & Telemetry"),
+                    (Tab::General, "General"),
+                    (Tab::Log, "Log"),
+                ] {
+                    ui.selectable_value(&mut tab, t, name);
+                }
             });
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().button_padding.x = 7.0;
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (t, name) in [
-                (Tab::Servers, "Servers"),
-                (Tab::Provisioning, "Provisioning"),
-                (Tab::Audio, "Audio"),
-                (Tab::Tones, "Tones & Telemetry"),
-                (Tab::General, "General"),
-                (Tab::Log, "Log"),
-            ] {
-                ui.selectable_value(&mut tab, t, name);
-            }
-        });
-        ui.separator();
-        // A fixed size, so the dialog does not jump between tabs.
-        let size = egui::vec2(ui.available_width(), (screen.height() - 190.0).max(200.0));
-        ui.allocate_ui(size, |ui| {
-            ui.set_min_size(size);
+            ui.separator();
             egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| match tab {
                 Tab::Servers => servers(app, ui),
                 Tab::Provisioning => provisioning(app, ui),
@@ -59,9 +65,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Tab::Log => log(app, ui),
             });
         });
+        ui.input(|i| i.viewport().close_requested())
     });
-    // `servers` may have moved to another tab or message; keep the choice here.
-    app.configure = (!close && !modal.should_close()).then_some(tab);
+    app.configure = (!close).then_some(tab);
 }
 
 /// Ask for a node file and load it.
@@ -293,6 +299,13 @@ fn sound(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.label("Receive volume");
     changed |= ui.add(egui::Slider::new(&mut app.config.volume, 0.0..=2.0)).changed();
+    heading(ui, &p, "Other nodes (not the TX node)");
+    ui.horizontal(|ui| {
+        ui.label("Duck by");
+        let value = egui::DragValue::new(&mut app.config.duck_db).range(-30.0..=0.0).speed(0.2);
+        changed |= ui.add(value.max_decimals(0).suffix(" dB")).changed();
+    });
+    note(ui, &p, "0 dB leaves them at full level. Not used while scanning.");
     heading(ui, &p, "While transmitting");
     for (all, name) in [(true, "Mute all nodes (simplex)"), (false, "Mute only the node I am talking on")] {
         changed |= ui.radio_value(&mut app.config.mute_all_on_transmit, all, name).changed();
@@ -360,6 +373,19 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         set_on_top(ui.ctx(), app.config.always_on_top);
         changed = true;
     }
+    heading(ui, &p, "Scan");
+    changed |= ui.radio_value(&mut app.config.scan_stop, false, "Move on after the node goes quiet").changed();
+    ui.indent("dwell", |ui| {
+        ui.add_enabled_ui(!app.config.scan_stop, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Dwell time");
+                let value = egui::DragValue::new(&mut app.config.scan_dwell_s).range(1..=60).speed(0.1);
+                changed |= ui.add(value.suffix(" s")).changed();
+            });
+        });
+    });
+    changed |= ui.radio_value(&mut app.config.scan_stop, true, "Stop on the active node").changed();
+    note(ui, &p, "After a stop, press SCAN off and on to scan again.");
     heading(ui, &p, "When another node has traffic");
     for (mode, name) in [
         (FollowMode::Manual, "Keep transmit where I put it"),

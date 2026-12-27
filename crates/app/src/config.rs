@@ -25,6 +25,12 @@ pub struct Config {
     pub courtesy_tone: bool,
     pub follow: FollowMode,
     pub scanning: bool,
+    /// Stay on the node the scan lands on, instead of moving on.
+    pub scan_stop: bool,
+    /// Seconds of quiet before the scan moves on.
+    pub scan_dwell_s: u64,
+    /// How far nodes other than the transmit node are turned down, in dB.
+    pub duck_db: f32,
     /// Simplex: silence every node while transmitting, not only the keyed one.
     pub mute_all_on_transmit: bool,
     /// The transmit node, as [`node_key`].
@@ -115,6 +121,9 @@ impl Default for Config {
             courtesy_tone: true,
             follow: FollowMode::Manual,
             scanning: false,
+            scan_stop: false,
+            scan_dwell_s: 3,
+            duck_db: -6.0,
             mute_all_on_transmit: true,
             transmit: None,
         }

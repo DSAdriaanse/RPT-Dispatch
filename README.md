@@ -18,9 +18,12 @@ marked TX. Only one node is ever keyed. Use a headset.
 
 - **While transmitting** all nodes are muted. CONFIGURE, Audio can instead mute
   only the node you are talking on.
-- **SCAN** plays one node at a time from those marked Scan. The TX node takes priority.
+- **SCAN** plays one node at a time from those marked Scan. The TX node takes
+  priority. CONFIGURE, General sets the dwell time, or stops on the active node.
+- **Ducking:** without SCAN, nodes other than the TX node play 6 dB lower. Change
+  it under CONFIGURE, Audio.
 - **DTMF** shows the keypad, which sends to the TX node.
-- **CONFIGURE** holds servers and nodes, audio, tones and MDC, general choices and the log.
+- **CONFIGURE** opens its own window, with servers and nodes, audio, tones and MDC, general choices and the log.
 
 Time-out, accurate busy detection, courtesy tone delay, busy lockout and MDC1200
 are set once per server and apply to all its nodes. Passwords are kept in the

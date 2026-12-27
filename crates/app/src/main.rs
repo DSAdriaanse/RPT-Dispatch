@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asld_client::{audio, Command, Config as Login, Engine, Link, Meters, NodeSpec, Options, Start, Update};
+use asld_client::{audio, Command, Config as Login, Engine, Link, Meters, NodeSpec, Options, Resume, Start, Update};
 use config::{node_key, Config};
 use eframe::egui;
 use theme::{Condition, Palette};
@@ -245,6 +245,12 @@ impl App {
             follow: c.follow.into(),
             scan: c.scanning,
             volume: c.volume,
+            duck_db: c.duck_db.clamp(-30.0, 0.0),
+            scan_resume: if c.scan_stop {
+                Resume::Never
+            } else {
+                Resume::After(Duration::from_secs(c.scan_dwell_s.clamp(1, 60)))
+            },
             mute_all: c.mute_all_on_transmit,
         }
     }
@@ -552,7 +558,8 @@ impl App {
 /// Not every desktop honors this; Linux under Wayland does not.
 pub fn set_on_top(ctx: &egui::Context, on: bool) {
     let level = if on { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
-    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+    // The main window, whichever window the setting was changed from.
+    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::WindowLevel(level));
 }
 
 impl eframe::App for App {
