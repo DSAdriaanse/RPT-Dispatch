@@ -1,6 +1,7 @@
 //! The main window: a header with three buttons, the nodes, and the talk button.
 
 use asld_client::{Command, Link};
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder};
 
 use crate::display::{self, Reading};
@@ -203,17 +204,22 @@ fn talk_button(app: &mut App, ui: &mut egui::Ui, rect: Rect, hold: Hold, big: bo
     } else {
         (p.page, p.line, p.muted)
     };
-    let text = match (big, keyed) {
-        (true, true) => format!("TRANSMITTING ON {}", app.title(hold.id)),
-        (true, false) => format!("TALK · {}", app.title(hold.id)),
-        (false, true) => "ON AIR".to_string(),
-        (false, false) => "TALK".to_string(),
-    };
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let stroke = Stroke::new(if connected { 2.0 } else { 1.0 }, border);
     painter.rect(rect, CornerRadius::same(if big { 12 } else { 8 }), fill, stroke, StrokeKind::Inside);
-    let size = if big { 20.0 } else { 14.0 };
-    painter.text(rect.center(), Align2::CENTER_CENTER, text, semibold(size), color);
+    if !big {
+        let text = if keyed { "ON AIR" } else { "TALK" };
+        painter.text(rect.center(), Align2::CENTER_CENTER, text, semibold(14.0), color);
+        return;
+    }
+    // Two lines, so that a long node name cannot run off the button.
+    let above = if keyed { "TRANSMITTING" } else { "TALK" };
+    let centre = rect.center();
+    painter.text(egui::pos2(centre.x, centre.y - 13.0), Align2::CENTER_CENTER, above, semibold(20.0), color);
+    let mut name = LayoutJob::simple_singleline(app.title(hold.id), semibold(15.0), color);
+    name.wrap = TextWrapping::truncate_at_width(rect.width() - 16.0);
+    let name = painter.layout_job(name);
+    painter.galley(egui::pos2(centre.x - name.size().x / 2.0, centre.y + 4.0), name, color);
 }
 
 /// The talk button at the bottom keys the transmit node.
@@ -312,7 +318,7 @@ fn server_strip(app: &mut App, ui: &mut egui::Ui) {
     let busy = match (server.accurate_busy, server.courtesy_delay_ms) {
         (false, _) => "HANG BUSY".to_string(),
         (true, 0) => "TRUE BUSY".to_string(),
-        (true, ms) => format!("TRUE +{ms}ms"),
+        (true, ms) => format!("TRUE +{}s", ms as f32 / 1000.0),
     };
     let limit = server.timeout().as_secs();
     let mdc = server.mdc.for_engine();
