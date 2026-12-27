@@ -458,6 +458,7 @@ fn tones(app: &mut App, ui: &mut egui::Ui) {
 fn general(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let mut changed = ui.checkbox(&mut app.config.only_active, "Only show active node").changed();
+    note(ui, &p, "Only that node is heard, unless scan is on.");
     if ui.checkbox(&mut app.config.keep_keypad_open, "Leave DTMF keypad open").changed() {
         app.keypad = app.config.keep_keypad_open;
         changed = true;

@@ -248,6 +248,7 @@ impl App {
             talk_permit: c.talk_permit,
             talk_deny: c.talk_deny,
             courtesy: c.courtesy_tone,
+            solo: c.only_active,
             courtesy_active_only: c.courtesy_active_only,
             follow: c.follow.into(),
             scan: c.scanning,

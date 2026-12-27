@@ -61,6 +61,8 @@ pub struct Options {
     pub courtesy_active_only: bool,
     pub follow: Follow,
     pub scan: bool,
+    /// Only one node is on screen: hear the transmit node alone. Scan overrides.
+    pub solo: bool,
     pub scan_resume: Resume,
     /// Without scan, how far other nodes sit below the transmit node, in dB
     /// (zero or negative).
@@ -80,6 +82,7 @@ impl Default for Options {
             courtesy_active_only: true,
             follow: Follow::Manual,
             scan: false,
+            solo: false,
             scan_resume: Resume::After(Duration::from_secs(3)),
             duck_db: -6.0,
             volume: 1.0,
@@ -208,6 +211,16 @@ fn level(options: &Options, selected: Option<u32>, id: u32) -> f32 {
 /// Whether a node that has just cleared gets its courtesy tone.
 fn wants_courtesy(options: &Options, active: Option<u32>, id: u32) -> bool {
     options.courtesy && (!options.courtesy_active_only || active == Some(id))
+}
+
+/// Whether a node's audio gets through: in scan, only the one scan is on; with
+/// one node on screen, only that one.
+fn passes(options: &Options, selected: Option<u32>, scanning: Option<u32>, id: u32) -> bool {
+    if options.scan {
+        scanning == Some(id)
+    } else {
+        !options.solo || selected == Some(id)
+    }
 }
 
 type Report = Box<dyn Fn(Update)>;
@@ -555,7 +568,7 @@ impl Worker {
         let keyed = self.sending.as_ref().map(|s| s.node);
         !muted
             && !muted_by_transmit(keyed, id, self.start.options.mute_all)
-            && (!self.start.options.scan || self.scanning == Some(id))
+            && passes(&self.start.options, self.selected, self.scanning, id)
     }
 
     /// New traffic is being heard on `id`.
@@ -776,6 +789,18 @@ mod tests {
         assert!(!muted_by_transmit(None, 1, true));
         assert!(muted_by_transmit(Some(1), 1, true) && muted_by_transmit(Some(1), 2, true));
         assert!(muted_by_transmit(Some(1), 1, false) && !muted_by_transmit(Some(1), 2, false));
+    }
+
+    #[test]
+    fn one_node_on_screen_means_one_node_heard() {
+        let mut options = Options::default();
+        assert!(passes(&options, Some(1), None, 2));
+        options.solo = true;
+        assert!(passes(&options, Some(1), None, 1));
+        assert!(!passes(&options, Some(1), None, 2));
+        options.scan = true;
+        assert!(passes(&options, Some(1), Some(2), 2));
+        assert!(!passes(&options, Some(1), Some(2), 1));
     }
 
     #[test]

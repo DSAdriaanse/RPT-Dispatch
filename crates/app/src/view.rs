@@ -108,7 +108,9 @@ fn notice(app: &mut App, ui: &mut egui::Ui) {
         // Traffic elsewhere, when transmit could move to it.
         let elsewhere = app.offer.or_else(|| {
             let other = |id: &u32| app.selected != Some(*id) && app.live[id].busy;
-            app.config.only_active.then(|| app.cards.iter().map(|c| c.id).find(other)).flatten()
+            // Name the node scan is playing, if it is not the one on screen.
+            let ids = app.scan_on.into_iter().chain(app.cards.iter().map(|c| c.id));
+            app.config.only_active.then(|| ids.filter(|id| app.live.contains_key(id)).find(other)).flatten()
         });
         const DENIAL: std::time::Duration = std::time::Duration::from_secs(4);
         app.denied.take_if(|(_, at)| at.elapsed() >= DENIAL);
