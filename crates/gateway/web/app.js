@@ -640,5 +640,8 @@ function render() {
 }
 addEventListener('focusin', (e) => { dragging = /^(SELECT|INPUT)$/.test(e.target.tagName); });
 addEventListener('focusout', () => { dragging = false; });
+// A list that has been chosen from is closed, so the screen may follow it.
+// Captured, to happen before the list's own handler redraws.
+addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') dragging = false; }, true);
 
 api('GET', '/api/me').then((user) => { me = user; if (me.mustChange) passwordPage(null); else start(); }, () => loginPage());

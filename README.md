@@ -76,11 +76,12 @@ and get the nodes they have been given, with one login and no node passwords.
 The desktop app does not need it.
 
 ```
-asld-gateway --import nodes.json --node-login iaxrpt
+asld-gateway --import nodes.json
 ```
 
 Then open `https://<that computer>:8073` and sign in as `admin` / `admin`. A new
 password is required at once, and the default works only from the local network.
+Then enter each server's node login under Administration > Nodes.
 `nodes.json` is the file the desktop app exports (Configure > Provisioning); one
 placed beside the program is loaded on first start. Servers, nodes, zones and
 users can all be edited in the browser.
@@ -90,7 +91,7 @@ users can all be edited in the browser.
   the activity log says who keyed. One person talks on a node at a time, and the
   others hear them.
 - **HTTPS:** on by default with a self-made certificate, because browsers allow
-  the microphone only over HTTPS. Behind a reverse proxy that does HTTPS, use
+  the microphone only over HTTPS. A plain `http://` address is redirected. Behind a reverse proxy that does HTTPS, use
   `--http`; the proxy must pass WebSockets, keep the `Host` header and send
   `X-Forwarded-For` and `X-Forwarded-Proto`. Without `X-Forwarded-For`, everyone
   through the proxy looks local, so change the default password first.

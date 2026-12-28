@@ -2,6 +2,7 @@
 //!
 //! Run it and browse to it. Everything else is set up on the web page.
 
+mod redirect;
 mod session;
 mod store;
 mod web;
@@ -10,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 
 const HELP: &str = "Usage: asld-gateway [options]
 
@@ -21,10 +22,9 @@ const HELP: &str = "Usage: asld-gateway [options]
   --import FILE      load servers, nodes and zones from a node file exported
                      by the desktop app. A nodes.json beside the program is
                      loaded by itself the first time.
-  --node-login USER  the login the gateway uses on the node servers that have
-                     none yet. The password is read from ASLD_NODE_PASSWORD,
-                     or typed when asked.
   --reset-admin      set the admin account back to the default password
+
+Node logins are entered on the web page, under Administration > Nodes.
 
 It runs in this terminal with no window, so it suits a server. Stop it with
 Ctrl+C.
@@ -36,7 +36,6 @@ struct Args {
     http: bool,
     reset_admin: bool,
     import: Option<PathBuf>,
-    node_login: Option<String>,
 }
 
 fn arguments() -> Result<Args, String> {
@@ -47,7 +46,6 @@ fn arguments() -> Result<Args, String> {
         http: false,
         reset_admin: false,
         import: None,
-        node_login: None,
     };
     let mut given = std::env::args().skip(1);
     while let Some(arg) = given.next() {
@@ -58,7 +56,6 @@ fn arguments() -> Result<Args, String> {
             "--http" => args.http = true,
             "--reset-admin" => args.reset_admin = true,
             "--import" => args.import = Some(value()?.into()),
-            "--node-login" => args.node_login = Some(value()?),
             _ => return Err(HELP.into()),
         }
     }
@@ -77,17 +74,6 @@ async fn certificate(folder: &std::path::Path) -> Result<RustlsConfig, String> {
         store::write_private(&key, made.signing_key.serialize_pem().as_bytes()).map_err(|e| e.to_string())?;
     }
     RustlsConfig::from_pem_file(cert, key).await.map_err(|e| format!("certificate: {e}"))
-}
-
-fn node_password() -> Result<String, String> {
-    if let Ok(password) = std::env::var("ASLD_NODE_PASSWORD") {
-        return Ok(password);
-    }
-    // Typed characters show: there is no portable way to hide them here.
-    eprint!("Node login password: ");
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
-    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 /// Ctrl-C, or being told to stop by the system.
@@ -131,15 +117,6 @@ async fn run(args: Args) -> Result<(), String> {
         store.log("console", &format!("imported {count} nodes from {}", file.display()));
         println!("Loaded {count} nodes from {}", file.display());
     }
-    if let Some(user) = &args.node_login {
-        let password = node_password()?;
-        store.change(|data| {
-            for server in data.servers.iter_mut().filter(|s| s.password.is_empty()) {
-                (server.user, server.password) = (user.clone(), password.clone());
-            }
-            Ok(())
-        })?;
-    }
     let unchanged = store.read(|d| d.users.iter().any(|u| u.must_change && u.name == store::DEFAULT_ADMIN));
     let store_needs: Vec<String> =
         store.read(|d| d.servers.iter().filter(|s| s.password.is_empty()).map(|s| s.host.clone()).collect());
@@ -160,7 +137,7 @@ async fn run(args: Args) -> Result<(), String> {
     println!("Open {scheme}://localhost:{port}  (from another computer, use this one's name or address)");
     println!("Settings are in {}", args.data.display());
     if !store_needs.is_empty() {
-        println!("Still needs a node login: {}", store_needs.join(", "));
+        println!("Enter the node login under Administration > Nodes for: {}", store_needs.join(", "));
     }
     if unchanged {
         println!("Sign in as \"{}\" with password \"{}\".", store::DEFAULT_ADMIN, store::DEFAULT_PASSWORD);
@@ -169,7 +146,8 @@ async fn run(args: Args) -> Result<(), String> {
         axum_server::bind(args.listen).serve(service).await.map_err(|e| e.to_string())
     } else {
         let tls = certificate(&args.data).await?;
-        axum_server::bind_rustls(args.listen, tls).serve(service).await.map_err(|e| e.to_string())
+        let https = redirect::HttpsOnly(RustlsAcceptor::new(tls));
+        axum_server::bind(args.listen).acceptor(https).serve(service).await.map_err(|e| e.to_string())
     }
 }
 

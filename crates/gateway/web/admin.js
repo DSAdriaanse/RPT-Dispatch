@@ -44,20 +44,30 @@ function userForm(data, user, attempt) {
   const disabled = tick(user?.disabled ?? false);
   const dtmf = tick(user?.dtmf ?? false);
   const access = { ...(user?.access ?? {}) };
-  const pick = (key, inherit) => el('select', {
-    onchange: (e) => { if (e.target.value) access[key] = e.target.value; else delete access[key]; },
-  }, [['', inherit], ['listen', 'Listen only'], ['talk', 'Listen and talk']].map(([value, text]) =>
-    el('option', { value, selected: (access[key] ?? '') === value }, text)));
+  const levels = { listen: 'Listen only', talk: 'Listen and talk' };
+  // What a node left alone gets, spelled out on each one.
+  const same = () => `Same as All nodes (${(levels[access['*']] ?? 'No access').toLowerCase()})`;
+  const inherited = [];
+  const pick = (key, first) => {
+    const blank = el('option', { value: '', selected: !access[key] }, first);
+    if (key !== '*') inherited.push(blank);
+    return el('select', {
+      onchange: (e) => {
+        if (e.target.value) access[key] = e.target.value; else delete access[key];
+        if (key === '*') inherited.forEach((o) => { o.textContent = same(); });
+      },
+    }, blank, Object.entries(levels).map(([value, text]) => el('option', { value, selected: access[key] === value }, text)));
+  };
   return el('div', { class: 'card' },
     el('h2', {}, user ? `Edit ${user.name}` : 'New user'),
     el('div', { class: 'form' },
       el('label', {}, 'User name'), name, el('label', {}, 'Callsign'), callsign, el('label', {}, 'Password'), password,
       el('label', {}, 'Administrator'), admin, el('label', {}, 'May send DTMF'), dtmf, el('label', {}, 'Disabled'), disabled),
     el('h2', {}, 'Nodes'),
-    el('p', { class: 'muted' }, 'Administrators can use every node. Others get only what is chosen here.'),
+    el('p', { class: 'muted' }, 'Administrators can use every node. For others, "All nodes" sets the usual level; change a node only where it differs.'),
     el('div', { class: 'form' },
       el('label', {}, 'All nodes'), pick('*', 'No access'),
-      allNodes(data).flatMap((n) => [el('label', {}, `${n.label} (${n.server})`), pick(n.key, 'As for all nodes')])),
+      allNodes(data).flatMap((n) => [el('label', {}, `${n.label} (${n.server})`), pick(n.key, same())])),
     el('div', { class: 'row gap-top' },
       el('button', {
         class: 'on',
@@ -81,6 +91,8 @@ function servers(data, attempt) {
     const number = (label, key) => [el('label', {}, label), input(String(s[key]), { inputmode: 'numeric', oninput: (e) => { s[key] = parseInt(e.target.value, 10) || 0; } })];
     const flag = (label, key) => [el('label', {}, label), el('input', { type: 'checkbox', checked: s[key], onchange: (e) => { s[key] = e.target.checked; } })];
     return el('div', { class: 'card' },
+      el('h2', {}, `Server: ${s.name || s.host || 'new'}`),
+      s.hasPassword || s.password ? null : el('p', { class: 'error' }, 'Enter this server’s node login and password, then Save.'),
       el('div', { class: 'form' },
         text('Name', 'name'), text('Host', 'host'), number('Port', 'port'), text('Node login', 'user', { autocomplete: 'off' }),
         text('Node password', 'password', { type: 'password', autocomplete: 'new-password', placeholder: s.hasPassword ? 'Unchanged' : 'Not set' }),
