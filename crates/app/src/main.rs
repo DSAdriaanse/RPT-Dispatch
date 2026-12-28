@@ -268,6 +268,8 @@ impl App {
             duck_db: c.duck_db.clamp(-30.0, 0.0),
             scan_resume: if c.scan_stop {
                 Resume::Never
+            } else if c.scan_timed {
+                Resume::Timed(Duration::from_secs(c.scan_time_s.clamp(1, 300)))
             } else {
                 Resume::After(Duration::from_secs(c.scan_dwell_s.clamp(1, 60)))
             },
@@ -657,7 +659,7 @@ impl App {
     fn fit_window(&mut self, ctx: &egui::Context) {
         let wanted = match (self.config.only_active, self.keypad) {
             (false, _) => FULL_HEIGHT,
-            (true, false) => 640.0,
+            (true, false) => 670.0,
             (true, true) => FULL_HEIGHT,
         };
         if wanted != self.height {

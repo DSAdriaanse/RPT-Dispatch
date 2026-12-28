@@ -1,6 +1,7 @@
 //! Which node is heard while scanning: one at a time, with the transmit node
-//! taking priority. After a node goes quiet the scan either waits and moves on,
-//! or stays there until scan is switched off.
+//! taking priority. The three ways of resuming are those of a radio scanner:
+//! carrier operated (move on once quiet), time operated (move on after a set
+//! time, busy or not) and stop.
 
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,8 @@ use std::time::{Duration, Instant};
 pub enum Resume {
     /// Move on once the node has been quiet for this long.
     After(Duration),
+    /// Move on this long after landing, whether or not it is still busy.
+    Timed(Duration),
     /// Stay on it.
     Never,
 }
@@ -17,6 +20,10 @@ pub enum Resume {
 pub struct Scan {
     held: Option<u32>,
     quiet_since: Option<Instant>,
+    /// When the held node was landed on, and the last one left on time.
+    since: Option<Instant>,
+    last: Option<u32>,
+    priority_was_busy: bool,
 }
 
 impl Scan {
@@ -35,26 +42,51 @@ impl Scan {
             self.reset();
         }
         let priority = priority.filter(|p| busy.contains(p));
+        // On a time limit the transmit node interrupts only as it comes on, or
+        // it would take the scan straight back every time.
+        let timed = matches!(resume, Resume::Timed(_));
+        let interrupts = priority.filter(|_| !timed || !self.priority_was_busy);
+        self.priority_was_busy = priority.is_some();
         match (self.held, resume) {
             (Some(_), Resume::Never) => {}
-            _ if priority.is_some() => (self.held, self.quiet_since) = (priority, None),
+            _ if interrupts.is_some() => {
+                if self.held != interrupts {
+                    self.since = Some(now);
+                }
+                (self.held, self.quiet_since) = (interrupts, None);
+            }
+            (Some(held), Resume::Timed(limit)) => {
+                if self.since.is_some_and(|t| now.duration_since(t) >= limit) {
+                    (self.held, self.since, self.last) = (None, None, Some(held));
+                }
+            }
             (Some(held), Resume::After(dwell)) => {
                 if busy.contains(&held) {
                     self.quiet_since = None;
                 } else if now.duration_since(*self.quiet_since.get_or_insert(now)) >= dwell {
-                    self.reset();
+                    self.release();
                 }
             }
             (None, _) => {}
         }
         if self.held.is_none() {
-            self.held = busy.first().copied();
+            // Take the busy nodes in turn after the one just left.
+            let after = self.last.and_then(|last| {
+                let higher = busy.iter().copied().find(|&id| id > last);
+                higher.or_else(|| busy.iter().copied().find(|&id| id != last))
+            });
+            self.held = after.or_else(|| busy.first().copied());
+            self.since = self.held.map(|_| now);
         }
         self.held
     }
 
     pub fn reset(&mut self) {
         *self = Scan::default();
+    }
+
+    fn release(&mut self) {
+        (self.held, self.quiet_since, self.since) = (None, None, None);
     }
 }
 
@@ -81,6 +113,20 @@ mod tests {
         let (mut s, t, r) = (Scan::default(), Instant::now(), Resume::After(DWELL));
         assert_eq!(s.step(t, &ALL, &[2], Some(7), r), Some(2));
         assert_eq!(s.step(t, &ALL, &[2, 7], Some(7), r), Some(7));
+    }
+
+    #[test]
+    fn time_operated_takes_busy_nodes_in_turn() {
+        let (mut s, t, r) = (Scan::default(), Instant::now(), Resume::Timed(DWELL));
+        assert_eq!(s.step(t, &ALL, &[2, 7], Some(7), r), Some(7));
+        assert_eq!(s.step(t + DWELL, &ALL, &[2, 7], Some(7), r), Some(2));
+        assert_eq!(s.step(t + DWELL * 2, &ALL, &[2, 7], Some(7), r), Some(7));
+        // The only busy node is taken again.
+        assert_eq!(s.step(t + DWELL * 3, &ALL, &[3], Some(7), r), Some(3));
+        assert_eq!(s.step(t + DWELL * 4, &ALL, &[3], Some(7), r), Some(3));
+        // The transmit node coming on interrupts at once.
+        assert_eq!(s.step(t + DWELL * 4, &ALL, &[3, 7], Some(7), r), Some(7));
+        assert_eq!(s.step(t + DWELL * 6, &ALL, &[], Some(7), r), None);
     }
 
     #[test]

@@ -32,6 +32,9 @@ pub struct Config {
     pub scanning: bool,
     /// Stay on the node the scan lands on, instead of moving on.
     pub scan_stop: bool,
+    /// Time operated: move on after `scan_time_s`, busy or not.
+    pub scan_timed: bool,
+    pub scan_time_s: u64,
     /// Seconds of quiet before the scan moves on.
     pub scan_dwell_s: u64,
     /// How far nodes other than the transmit node are turned down, in dB.
@@ -143,11 +146,11 @@ impl Default for Hardware {
         Hardware {
             rc28: true,
             sole_use: true,
-            dial: Dial::Channel,
+            dial: Dial::Off,
             dial_travel: 25,
-            f1_press: Action::ChannelUp,
+            f1_press: Action::ChannelDown,
             f1_hold: Action::ZoneUp,
-            f2_press: Action::ChannelDown,
+            f2_press: Action::ChannelUp,
             f2_hold: Action::ZoneDown,
             hotkey: None,
         }
@@ -223,6 +226,8 @@ impl Default for Config {
             follow: FollowMode::Manual,
             scanning: false,
             scan_stop: false,
+            scan_timed: false,
+            scan_time_s: 5,
             scan_dwell_s: 3,
             duck_db: -6.0,
             mute_all_on_transmit: true,

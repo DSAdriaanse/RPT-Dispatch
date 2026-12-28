@@ -18,6 +18,7 @@ Build a native, open-source AllStarLink client for Windows, macOS and Linux that
 | Transmit selection | Exactly one node is marked for transmit; PTT never keys more than one |
 | Zones | Named sets of nodes; only the active zone is shown and connected, and changing zones moves the connections. Carried in the node file |
 | Talk permit | The microphone opens only after the tone has finished, so the tone is not transmitted |
+| Scan resume | Carrier operated (quiet for a dwell time), time operated (after a set time, busy or not) or seek (stop) |
 | Scan | Plays one active node at a time; the transmit node has priority; either moves on after an adjustable dwell time (3 s default) or stops on the active node |
 | Ducking | Outside scan, nodes other than the transmit node play lower by a set amount (-6 dB default) |
 | DTMF | Keypad and saved command buttons send to the transmit node |
@@ -119,7 +120,7 @@ Linux needs a udev rule to give the user access to the device.
 Proposed direction: a calm modern dispatch console, where the screen stays quiet until a node needs attention.
 
 - **Modes:** dark (default) and high contrast.
-- **Node display:** laid out like a handheld radio screen: state and timer bar, node number at the top right, large repeater name, link, busy mode, volume and log indicators, an audio level meter and a time-out bar. With several nodes, each is a card in one vertical stack with its own talk button, under a strip of server-wide settings. An All / One switch on the main screen chooses between the cards and a single node. One replaces the stack with the radio screen and a node list, and only that node is heard unless scan is on.
+- **Node display:** laid out like a handheld radio screen: state and timer bar, node number at the top right, large repeater name, link, busy mode, volume and log indicators, an audio level meter and a time-out bar. With several nodes, each is a card in one vertical stack with its own talk button, under a strip of server-wide settings. A Multi / Single switch on the main screen chooses between the cards and a single node. Single replaces the stack with the radio screen and a node list, and only that node is heard unless scan is on.
 - **Main buttons:** DTMF, SCAN and CONFIGURE, which opens a separate window. The keypad is hidden until asked for.
 - **Color means state only:** green receiving, red transmitting, amber scan or warning, grey disconnected.
 - **High contrast:** a light theme: white background, black text, heavy black borders, strong state colors.

@@ -25,7 +25,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     let page = egui::Frame::new().fill(p.page).inner_margin(egui::Margin::symmetric(16, 12));
     egui::CentralPanel::default().frame(page).show(ui, |ui| {
-        view_row(app, ui);
+        // In the single view the node's controls share the panel.
+        if app.cards.is_empty() || !app.config.only_active {
+            panel(app, ui, view_row);
+        }
         if app.cards.is_empty() {
             empty(app, ui);
         } else if app.config.only_active {
@@ -257,12 +260,26 @@ fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Controls set on a card of their own, to match the node cards.
+fn panel(app: &mut App, ui: &mut egui::Ui, contents: impl FnOnce(&mut App, &mut egui::Ui)) {
+    let p = app.palette();
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(p.border_width, p.line))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(app, ui);
+        });
+}
+
 /// The zone knob, where there are zones, and the switch between the two views.
 fn view_row(app: &mut App, ui: &mut egui::Ui) {
     let zones = !app.config.zones.is_empty();
     ui.horizontal(|ui| {
         ui.set_height(30.0);
-        const SWITCH: f32 = 112.0;
+        const SWITCH: f32 = 120.0;
         let gap = ui.spacing().item_spacing.x;
         if zones {
             zone_picker(app, ui, ui.available_width() - SWITCH - gap);
@@ -280,7 +297,7 @@ fn view_switch(app: &mut App, ui: &mut egui::Ui, size: egui::Vec2) {
     let half = egui::vec2(rect.width() / 2.0, rect.height());
     ui.painter().rect(rect, CornerRadius::same(6), p.field, Stroke::new(1.0, p.line), StrokeKind::Inside);
     for (i, (single, name, hint)) in
-        [(false, "All", "Show all nodes"), (true, "One", "Show the transmit node only")].into_iter().enumerate()
+        [(false, "Multi", "Show all nodes"), (true, "Single", "Show the transmit node only")].into_iter().enumerate()
     {
         let side = Rect::from_min_size(rect.min + egui::vec2(i as f32 * half.x, 0.0), half);
         let response = ui.interact(side, ui.scope_id().with(("view", i)), Sense::click()).on_hover_text(hint);
@@ -567,6 +584,60 @@ fn node_card(app: &mut App, ui: &mut egui::Ui, card: &Card) {
 }
 
 /// One node on a radio-style screen, chosen from a list.
+fn single_controls(app: &mut App, ui: &mut egui::Ui, card: &Card, cards: &[Card], mark: impl Fn(&App, u32) -> String) {
+    let p = app.palette();
+    let id = card.id;
+    view_row(app, ui);
+    let mut chosen = id;
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 34.0;
+        egui::ComboBox::from_id_salt("node")
+            .width(ui.available_width())
+            .truncate()
+            .height(320.0)
+            .selected_text(RichText::new(mark(app, id)).font(semibold(15.0)))
+            .show_ui(ui, |ui| {
+                for c in cards {
+                    ui.selectable_value(&mut chosen, c.id, mark(app, c.id));
+                }
+            });
+    });
+    if chosen != id {
+        app.select(chosen);
+    }
+
+    let node = app.config.servers[card.server].nodes[card.node].clone();
+    let live = &app.live[&id];
+    let (active, connected) = (live.active(), live.connected());
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), Sense::hover());
+    let gap = 6.0;
+    let each = (row.width() - 2.0 * gap) / 3.0;
+    let slot =
+        |i: usize| Rect::from_min_size(row.min + egui::vec2(i as f32 * (each + gap), 0.0), egui::vec2(each, 34.0));
+    let ui = &mut ui.new_child(UiBuilder::new().id_salt("single").max_rect(row));
+    let label = match (connected, active) {
+        (true, _) => "Disconnect",
+        (false, true) => "Cancel",
+        _ => "Connect",
+    };
+    if chip(ui, &p, slot(0), label, false) {
+        if active {
+            app.disconnect(id);
+        } else {
+            let ctx = ui.ctx().clone();
+            app.connect(&ctx, id);
+        }
+    }
+    if chip(ui, &p, slot(1), "Scan", node.scan) {
+        app.config.servers[card.server].nodes[card.node].scan = !node.scan;
+        app.apply();
+    }
+    if chip(ui, &p, slot(2), "Mute", node.muted) {
+        app.config.servers[card.server].nodes[card.node].muted = !node.muted;
+        app.apply();
+    }
+}
+
 fn single(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let Some(card) = app.selected.and_then(|id| app.card(id)).cloned() else { return };
@@ -579,51 +650,11 @@ fn single(app: &mut App, ui: &mut egui::Ui) {
         };
         format!("{}{state}", app.title(id))
     };
-    let mut chosen = id;
-    egui::ComboBox::from_id_salt("node")
-        .width(ui.available_width())
-        .truncate()
-        .height(320.0)
-        .selected_text(RichText::new(mark(app, id)).font(semibold(15.0)))
-        .show_ui(ui, |ui| {
-            for c in &cards {
-                ui.selectable_value(&mut chosen, c.id, mark(app, c.id));
-            }
-        });
-    if chosen != id {
-        app.select(chosen);
-    }
-
+    panel(app, ui, |app, ui| single_controls(app, ui, &card, &cards, mark));
     let server = &app.config.servers[card.server];
     let node = server.nodes[card.node].clone();
     let (timeout, accurate_busy) = (server.timeout(), server.accurate_busy);
     let condition = app.condition(id);
-    let live = &app.live[&id];
-    let (active, connected) = (live.active(), live.connected());
-    ui.horizontal(|ui| {
-        let label = if connected {
-            "Disconnect"
-        } else if active {
-            "Cancel"
-        } else {
-            "Connect"
-        };
-        if ui.add(egui::Button::new(label).min_size(egui::vec2(100.0, 30.0))).clicked() {
-            if active {
-                app.disconnect(id);
-            } else {
-                let ctx = ui.ctx().clone();
-                app.connect(&ctx, id);
-            }
-        }
-        let (mut scan, mut mute) = (node.scan, node.muted);
-        let changed = ui.checkbox(&mut scan, "Scan this node").changed() | ui.checkbox(&mut mute, "Mute").changed();
-        if changed {
-            let n = &mut app.config.servers[card.server].nodes[card.node];
-            (n.scan, n.muted) = (scan, mute);
-            app.apply();
-        }
-    });
 
     let live = &app.live[&id];
     let since = match condition {

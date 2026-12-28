@@ -154,7 +154,7 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
                 ui.end_row();
             }
             ui.label("Port");
-            changed |= ui.add(egui::DragValue::new(&mut server.port).range(1..=65535)).changed();
+            changed |= number(ui, "port", &mut server.port, 1, 65535);
             ui.end_row();
             ui.label("Username");
             let box_ = ui.add(field(&mut server.user));
@@ -178,17 +178,16 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
     heading(ui, &p, "Server settings (all nodes)");
     ui.horizontal(|ui| {
         ui.label("Time-out timer");
-        let value = egui::DragValue::new(&mut server.timeout_s).range(10..=600).suffix(" s");
-        changed |= ui.add(value).changed();
+        changed |= number(ui, "time-out", &mut server.timeout_s, 10, 600);
+        ui.label("s");
     });
     changed |= ui.checkbox(&mut server.accurate_busy, "Accurate busy detection").changed();
     ui.indent("courtesy", |ui| {
         ui.add_enabled_ui(server.accurate_busy, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Courtesy tone delay");
-                let value =
-                    egui::DragValue::new(&mut server.courtesy_delay_ms).range(0..=10_000).speed(10).suffix(" ms");
-                changed |= ui.add(value).changed();
+                changed |= number(ui, "courtesy delay", &mut server.courtesy_delay_ms, 0, 10_000);
+                ui.label("ms");
             });
         });
         note(
@@ -401,20 +400,33 @@ fn sound(app: &mut App, ui: &mut egui::Ui) {
         note(ui, &p, "Disconnect all to change devices.");
     }
     ui.label("Receive volume");
-    changed |= ui.add(egui::Slider::new(&mut app.config.volume, 0.0..=2.0)).changed();
+    ui.horizontal(|ui| {
+        let slider = egui::Slider::new(&mut app.config.volume, 0.0..=2.0).show_value(false);
+        changed |= ui.add(slider).changed();
+        let mut percent = (app.config.volume * 100.0).round() as u32;
+        if number(ui, "volume", &mut percent, 0, 200) {
+            app.config.volume = percent as f32 / 100.0;
+            changed = true;
+        }
+        ui.label("%");
+    });
     heading(ui, &p, "Other nodes (not the TX node)");
     ui.horizontal(|ui| {
         ui.label("Duck by");
-        let value = egui::DragValue::new(&mut app.config.duck_db).range(-30.0..=0.0).speed(0.2);
-        changed |= ui.add(value.max_decimals(0).suffix(" dB")).changed();
+        let mut less = (-app.config.duck_db).round() as u32;
+        if number(ui, "duck", &mut less, 0, 30) {
+            app.config.duck_db = -(less as f32);
+            changed = true;
+        }
+        ui.label("dB");
     });
-    note(ui, &p, "0 dB leaves them at full level. Not used while scanning.");
+    note(ui, &p, "0 leaves them at full level. Not used while scanning.");
     heading(ui, &p, "While transmitting");
     let c = &mut app.config;
     let mut mode = (c.mute_all_on_transmit, c.full_duplex);
     for (value, name) in [
         ((true, false), "Mute all nodes (simplex)"),
-        ((false, false), "Mute only the node I am talking on"),
+        ((false, false), "Mute only the node I am talking on (simplex)"),
         ((false, true), "Full duplex, mute nothing"),
     ] {
         changed |= ui.radio_value(&mut mode, value, name).changed();
@@ -464,8 +476,8 @@ fn tones(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.horizontal(|ui| {
             ui.label("Delay before the start ID");
-            let value = egui::DragValue::new(&mut mdc.pre_delay_ms).range(0..=2000).speed(10).suffix(" ms");
-            changed |= ui.add(value).changed();
+            changed |= number(ui, "pre-delay", &mut mdc.pre_delay_ms, 0, 2000);
+            ui.label("ms");
         });
     }
     if changed {
@@ -505,7 +517,7 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
     ui.add_enabled_ui(h.dial == Dial::Channel, |ui| {
         ui.horizontal(|ui| {
             ui.label("Turn per channel");
-            changed |= ui.add(egui::DragValue::new(&mut h.dial_travel).range(5..=200)).changed();
+            changed |= number(ui, "dial travel", &mut h.dial_travel, 5, 200);
         });
     });
     note(ui, &p, "Higher is less sensitive.");
@@ -586,9 +598,37 @@ fn pretty(text: &str) -> String {
     text.replace("control", "Ctrl").replace("alt", "Alt").replace("shift", "Shift")
 }
 
+/// A number typed into a plain field. Takes effect while what is typed is in
+/// range; leaving the field shows what was kept.
+fn number<T>(ui: &mut egui::Ui, salt: &str, value: &mut T, min: u32, max: u32) -> bool
+where
+    T: Copy + PartialEq + std::fmt::Display + TryFrom<u32> + Into<u64>,
+{
+    let id = ui.make_persistent_id(salt);
+    let typing = ui.memory(|m| m.has_focus(id));
+    let kept = ui.data(|d| d.get_temp::<String>(id)).filter(|_| typing);
+    let mut text = kept.unwrap_or_else(|| value.to_string());
+    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(56.0));
+    let typed = text.trim().parse::<u32>().ok();
+    let mut new = typed.filter(|n| (min..=max).contains(n));
+    if response.lost_focus() {
+        new = typed.map(|n| n.clamp(min, max));
+        ui.data_mut(|d| d.remove::<String>(id));
+    } else if response.changed() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    }
+    let before = *value;
+    if let Some(new) = new.and_then(|n| T::try_from(n).ok()) {
+        if response.changed() || response.lost_focus() {
+            *value = new;
+        }
+    }
+    *value != before
+}
+
 fn general(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
-    let mut changed = ui.checkbox(&mut app.config.only_active, "Only show active node").changed();
+    let mut changed = ui.checkbox(&mut app.config.only_active, "Single node view").changed();
     note(ui, &p, "Only that node is heard, unless scan is on.");
     if ui.checkbox(&mut app.config.keep_keypad_open, "Leave DTMF keypad open").changed() {
         app.keypad = app.config.keep_keypad_open;
@@ -603,17 +643,30 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         changed = true;
     }
     heading(ui, &p, "Scan");
-    changed |= ui.radio_value(&mut app.config.scan_stop, false, "Move on after the node goes quiet").changed();
+    let c = &mut app.config;
+    let mut mode = (c.scan_stop, c.scan_timed);
+    changed |= ui.radio_value(&mut mode, (false, false), "Carrier operated: move on once quiet").changed();
     ui.indent("dwell", |ui| {
-        ui.add_enabled_ui(!app.config.scan_stop, |ui| {
+        ui.add_enabled_ui(mode == (false, false), |ui| {
             ui.horizontal(|ui| {
-                ui.label("Dwell time");
-                let value = egui::DragValue::new(&mut app.config.scan_dwell_s).range(1..=60).speed(0.1);
-                changed |= ui.add(value.suffix(" s")).changed();
+                ui.label("Quiet for");
+                changed |= number(ui, "dwell", &mut c.scan_dwell_s, 1, 60);
+                ui.label("s");
             });
         });
     });
-    changed |= ui.radio_value(&mut app.config.scan_stop, true, "Stop on the active node").changed();
+    changed |= ui.radio_value(&mut mode, (false, true), "Time operated: move on after a set time").changed();
+    ui.indent("time", |ui| {
+        ui.add_enabled_ui(mode == (false, true), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Stay for");
+                changed |= number(ui, "stay", &mut c.scan_time_s, 1, 300);
+                ui.label("s");
+            });
+        });
+    });
+    changed |= ui.radio_value(&mut mode, (true, false), "Seek: stop on the active node").changed();
+    (c.scan_stop, c.scan_timed) = mode;
     note(ui, &p, "After a stop, press SCAN off and on to scan again.");
     heading(ui, &p, "When another node has traffic");
     for (mode, name) in [
