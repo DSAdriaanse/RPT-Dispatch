@@ -208,6 +208,12 @@ impl Engine {
         Engine { commands, updates, done }
     }
 
+    /// An engine whose work is done by another thread, such as a gateway link.
+    #[cfg(feature = "gateway")]
+    pub(crate) fn from_parts(commands: Sender<Command>, updates: Receiver<Update>, done: Receiver<()>) -> Engine {
+        Engine { commands, updates, done }
+    }
+
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
     }

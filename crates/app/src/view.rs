@@ -4,11 +4,11 @@ use asld_client::{Command, Link};
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder};
 
-use crate::config::Input;
+use crate::config::{Input, Mode};
 use crate::display::{self, Reading};
 use crate::hardware::Status;
 use crate::theme::{semibold, Condition, Palette};
-use crate::{configure, App, Card, Hold};
+use crate::{configure, gateway, App, Card, Hold};
 
 const CARD_HEIGHT: f32 = 106.0;
 
@@ -27,7 +27,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let page = egui::Frame::new().fill(p.page).inner_margin(egui::Margin::symmetric(16, 12));
     egui::CentralPanel::default().frame(page).show(ui, |ui| {
         // In the single view the node's controls share the panel.
-        if app.cards.is_empty() || !app.config.only_active {
+        if (app.cards.is_empty() && !app.gateway_mode()) || (!app.cards.is_empty() && !app.config.only_active) {
             panel(app, ui, view_row);
         }
         if app.cards.is_empty() {
@@ -48,10 +48,18 @@ fn top(app: &mut App, ui: &mut egui::Ui) {
         icon(ui, &p);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new("ASL Dispatch").font(semibold(16.0)).color(p.text));
-            ui.label(RichText::new("NODE CONSOLE").size(11.0).color(p.muted));
+            let brand = app.gateway.brand.trim();
+            let name = if app.gateway_mode() && !brand.is_empty() { brand } else { "ASL Dispatch" };
+            ui.label(RichText::new(name).font(semibold(16.0)).color(p.text));
+            let kind = if app.gateway_mode() { "VIA GATEWAY" } else { "NODE CONSOLE" };
+            ui.label(RichText::new(kind).size(11.0).color(p.muted));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // A gateway's nodes are always connected; its administrators
+            // manage that from the web console.
+            if app.gateway_mode() {
+                return;
+            }
             let active = app.any_active();
             let label = if active { "Disconnect all" } else { "Connect all" };
             let mut text = RichText::new(label).font(semibold(14.0));
@@ -85,7 +93,8 @@ fn top(app: &mut App, ui: &mut egui::Ui) {
                 // Already open, perhaps behind another window: bring it up.
                 ui.ctx().send_viewport_cmd_to(configure::viewport(), egui::ViewportCommand::Focus);
             } else {
-                app.configure = Some(configure::Tab::Servers);
+                let first = if app.gateway_mode() { configure::Tab::Connection } else { configure::Tab::Servers };
+                app.configure = Some(first);
             }
         }
     });
@@ -352,6 +361,20 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
+        if app.gateway_mode() {
+            if app.config.gateway.signed_in {
+                ui.label(RichText::new("No nodes to show").font(semibold(20.0)).color(p.text));
+                let status = if app.gateway.status.is_empty() { &app.message } else { &app.gateway.status };
+                ui.label(RichText::new(status).color(p.muted));
+                ui.add_space(8.0);
+                if ui.button("Sign out").clicked() {
+                    app.sign_out();
+                }
+            } else {
+                gateway::sign_in_form(app, ui);
+            }
+            return;
+        }
         if !app.config.zones.is_empty() {
             ui.label(RichText::new("No nodes in this zone").font(semibold(20.0)).color(p.text));
             ui.add_space(8.0);
@@ -365,6 +388,11 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         if ui.button("Import node file…").clicked() {
             configure::pick_file(app);
+        }
+        ui.add_space(8.0);
+        if ui.button("Sign in to a gateway instead").clicked() {
+            let ctx = ui.ctx().clone();
+            app.set_mode(&ctx, Mode::Gateway);
         }
     });
 }
@@ -391,6 +419,9 @@ fn server_strip(app: &mut App, ui: &mut egui::Ui) {
     };
     let volume = app.config.volume;
     let warn = p.tint(Condition::Waiting).text;
+    // The gateway looks after busy detection and MDC.
+    let gateway = app.gateway_mode();
+    let busy = if gateway { "GATEWAY".to_string() } else { busy };
     let boxes = [
         (busy, p.text),
         (format!("TOT {}:{:02}", limit / 60, limit % 60), p.text),
@@ -556,7 +587,8 @@ fn node_card(app: &mut App, ui: &mut egui::Ui, card: &Card) {
         x += width + gap;
         r
     };
-    let fixed = 36.0 + 48.0 + 48.0 + 72.0 + 4.0 * gap;
+    let gateway = app.gateway_mode();
+    let fixed = 36.0 + 48.0 + 48.0 + 3.0 * gap + if gateway { 0.0 } else { 72.0 + gap };
     let talk = slot((right - left - fixed).max(70.0));
     let (tx, scan, mute, link) = (slot(36.0), slot(48.0), slot(48.0), slot(72.0));
     talk_button(app, ui, talk, Hold { id, on_card: true }, false);
@@ -580,7 +612,7 @@ fn node_card(app: &mut App, ui: &mut egui::Ui, card: &Card) {
             (false, true) => "Cancel",
             _ => "Connect",
         };
-        if chip(ui, &p, link, label, false) {
+        if !gateway && chip(ui, &p, link, label, false) {
             if active {
                 app.disconnect(id);
             } else {
@@ -619,16 +651,21 @@ fn single_controls(app: &mut App, ui: &mut egui::Ui, card: &Card, cards: &[Card]
     let (active, connected) = (live.active(), live.connected());
     let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), Sense::hover());
     let gap = 6.0;
-    let each = (row.width() - 2.0 * gap) / 3.0;
-    let slot =
-        |i: usize| Rect::from_min_size(row.min + egui::vec2(i as f32 * (each + gap), 0.0), egui::vec2(each, 34.0));
+    let gateway = app.gateway_mode();
+    let count: usize = if gateway { 2 } else { 3 };
+    let each = (row.width() - (count - 1) as f32 * gap) / count as f32;
+    // Slot 0 is connect, which a gateway does not offer.
+    let slot = |i: usize| {
+        let at = (i + count).saturating_sub(3) as f32;
+        Rect::from_min_size(row.min + egui::vec2(at * (each + gap), 0.0), egui::vec2(each, 34.0))
+    };
     let ui = &mut ui.new_child(UiBuilder::new().id_salt("single").max_rect(row));
     let label = match (connected, active) {
         (true, _) => "Disconnect",
         (false, true) => "Cancel",
         _ => "Connect",
     };
-    if chip(ui, &p, slot(0), label, false) {
+    if !gateway && chip(ui, &p, slot(0), label, false) {
         if active {
             app.disconnect(id);
         } else {

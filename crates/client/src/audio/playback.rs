@@ -19,15 +19,31 @@ pub struct Jitter {
     queue: VecDeque<i16>,
     playing: bool,
     waited: u32,
+    /// Set for a source whose holding back grows: samples held now.
+    target: Option<usize>,
+    /// Samples of silence since running dry part way through a sound.
+    dry_for: Option<usize>,
 }
 
 impl Jitter {
     pub fn push(&mut self, samples: &[i16]) {
+        // It ran dry and more of the same sound turned up: too little in hand.
+        if let (Some(target), Some(dry)) = (self.target, self.dry_for.take()) {
+            if dry < 8000 {
+                self.target = Some((target + 320).min(3200));
+            }
+        }
         self.queue.extend(samples);
-        // Cap latency at half a second.
-        while self.queue.len() > 4000 {
+        // Cap latency at half a second, or 0.8 s for a bursty source.
+        let most = if self.target.is_some() { 6400 } else { 4000 };
+        while self.queue.len() > most {
             self.queue.pop_front();
         }
+    }
+
+    /// Start by holding 120 ms, and more after each shortfall.
+    pub fn adapt(&mut self) {
+        self.target = Some(960);
     }
 
     pub fn clear(&mut self) {
@@ -37,12 +53,16 @@ impl Jitter {
     }
 
     pub fn next(&mut self) -> i16 {
+        let held = self.target.unwrap_or(PREFILL);
         if !self.playing {
+            if let Some(dry) = &mut self.dry_for {
+                *dry += 1;
+            }
             // Short bursts, such as a courtesy tone, must still play.
             if !self.queue.is_empty() {
                 self.waited += 1;
             }
-            self.playing = self.queue.len() >= PREFILL || self.waited as usize >= PREFILL;
+            self.playing = self.queue.len() >= held || self.waited as usize >= held;
             if !self.playing {
                 return 0;
             }
@@ -50,6 +70,7 @@ impl Jitter {
         }
         self.queue.pop_front().unwrap_or_else(|| {
             self.playing = false;
+            self.dry_for = Some(0);
             0
         })
     }

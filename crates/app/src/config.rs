@@ -48,6 +48,39 @@ pub struct Config {
     pub hardware: Hardware,
     /// The transmit node, as [`node_key`].
     pub transmit: Option<String>,
+    pub mode: Mode,
+    pub gateway: GatewaySettings,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Calls of our own to the repeater servers.
+    #[default]
+    Direct,
+    /// Everything comes through a gateway, after signing in.
+    Gateway,
+}
+
+/// What is remembered about gateway mode. The password is in the keychain.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GatewaySettings {
+    pub address: String,
+    pub user: String,
+    /// The fingerprint of the gateway's own certificate, once trusted.
+    pub pin: Option<String>,
+    pub signed_in: bool,
+    pub zone: usize,
+    pub transmit: Option<String>,
+    /// Scan and mute choices, by [`node_key`].
+    pub nodes: BTreeMap<String, NodePrefs>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NodePrefs {
+    pub scan: bool,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +312,8 @@ impl Default for Config {
             servers: Vec::new(),
             zones: Vec::new(),
             zone: 0,
+            mode: Mode::Direct,
+            gateway: GatewaySettings::default(),
             mic: None,
             speaker: None,
             volume: 1.0,

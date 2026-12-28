@@ -76,6 +76,13 @@ async fn certificate(folder: &std::path::Path) -> Result<RustlsConfig, String> {
     RustlsConfig::from_pem_file(cert, key).await.map_err(|e| format!("certificate: {e}"))
 }
 
+fn fingerprint(folder: &std::path::Path) -> Option<String> {
+    use rustls::pki_types::pem::PemObject;
+    let der = rustls::pki_types::CertificateDer::from_pem_file(folder.join("cert.pem")).ok()?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &der);
+    Some(digest.as_ref().iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":"))
+}
+
 /// Ctrl-C, or being told to stop by the system.
 async fn stopped() {
     #[cfg(unix)]
@@ -146,6 +153,10 @@ async fn run(args: Args) -> Result<(), String> {
         axum_server::bind(args.listen).serve(service).await.map_err(|e| e.to_string())
     } else {
         let tls = certificate(&args.data).await?;
+        // The desktop app shows this before trusting a gateway's own certificate.
+        if let Some(print) = fingerprint(&args.data) {
+            println!("Certificate fingerprint (SHA-256):\n{print}");
+        }
         let https = redirect::HttpsOnly(RustlsAcceptor::new(tls));
         axum_server::bind(args.listen).acceptor(https).serve(service).await.map_err(|e| e.to_string())
     }

@@ -6,6 +6,7 @@
 mod config;
 mod configure;
 mod display;
+mod gateway;
 mod hardware;
 mod theme;
 mod view;
@@ -119,6 +120,7 @@ pub struct App {
     pub dirty: bool,
     /// The window height last asked for, so a resize is requested only once.
     height: f32,
+    pub gateway: gateway::State,
 }
 
 fn keychain(account: &str) -> Result<keyring::Entry, keyring::Error> {
@@ -166,12 +168,16 @@ impl App {
             speakers,
             dirty: false,
             height: FULL_HEIGHT,
+            gateway: Default::default(),
         };
         app.load_passwords();
         app.rebuild();
         app.apply_hardware();
-        // The settings remember the zone, so this is the last one used.
-        if app.config.connect_on_start && !app.cards.is_empty() {
+        if app.gateway_mode() {
+            // Its nodes connect once the gateway has listed them.
+            app.enter_gateway(ctx);
+        } else if app.config.connect_on_start && !app.cards.is_empty() {
+            // The settings remember the zone, so this is the last one used.
             app.connect_all(ctx);
         }
         app
@@ -317,8 +323,18 @@ impl App {
         self.engine.as_ref().expect("just started")
     }
 
+    /// A call is running. A gateway link alone does not count.
     pub fn engine_running(&self) -> bool {
-        self.engine.is_some()
+        self.engine.is_some() && (self.gateway.events.is_none() || self.any_active())
+    }
+
+    fn end_engine(&mut self) {
+        self.devices.attach(None);
+        self.engine = None;
+        self.transmitting = None;
+        self.tx_since = None;
+        self.scan_on = None;
+        self.offer = None;
     }
 
     pub fn send(&self, command: Command) {
@@ -331,7 +347,12 @@ impl App {
     pub fn connect(&mut self, ctx: &egui::Context, id: u32) -> bool {
         let Some(card) = self.card(id).cloned() else { return false };
         let server = &self.config.servers[card.server];
-        let ready = server.has_login() && self.passwords.get(&server.account()).is_some_and(|p| !p.is_empty());
+        let ready = if self.gateway_mode() {
+            // Signed in is all it takes.
+            self.engine.is_some()
+        } else {
+            server.has_login() && self.passwords.get(&server.account()).is_some_and(|p| !p.is_empty())
+        };
         if !ready {
             self.message = format!("Enter the username and password for {}.", server.title());
             self.editing = card.server;
@@ -354,7 +375,7 @@ impl App {
     }
 
     pub fn connect_all(&mut self, ctx: &egui::Context) {
-        if self.cards.is_empty() {
+        if self.cards.is_empty() && !self.gateway_mode() {
             let zoned = !self.config.zones.is_empty();
             self.message = if zoned { "This zone has no nodes." } else { "No nodes yet. Add a server." }.into();
             self.configure = Some(if zoned { configure::Tab::Zones } else { configure::Tab::Servers });
@@ -428,7 +449,7 @@ impl App {
         if let Some(name) = self.config.zones.get(self.config.zone).map(|z| z.name.clone()) {
             self.record(format!("Zone: {name}"));
         }
-        if connected && !self.cards.is_empty() {
+        if (connected || self.gateway_mode()) && !self.cards.is_empty() {
             self.connect_all(ctx);
         }
     }
@@ -527,6 +548,10 @@ impl App {
     }
 
     pub fn import(&mut self, text: &str) {
+        if self.gateway_mode() {
+            self.message = "Node files are for direct connections; the gateway supplies your nodes.".into();
+            return;
+        }
         match self.config.import(text) {
             Ok(done) => {
                 self.message = done.clone();
@@ -645,16 +670,24 @@ impl App {
     }
 
     /// Release the audio devices once nothing is connected.
-    fn stop_if_idle(&mut self) {
-        if self.engine.is_some() && self.holding.is_none() && !self.any_active() {
-            self.drain_updates();
-            self.devices.attach(None);
-            self.engine = None;
-            self.transmitting = None;
-            self.tx_since = None;
-            self.scan_on = None;
-            self.offer = None;
+    fn stop_if_idle(&mut self, ctx: &egui::Context) {
+        if self.engine.is_none() || self.holding.is_some() {
+            return;
         }
+        if self.gateway.events.is_some() {
+            // The link stays signed in; new sound devices need a new one.
+            let devices = (self.config.mic.clone(), self.config.speaker.clone());
+            if self.gateway.devices != devices && self.transmitting.is_none() {
+                self.disconnect_all();
+                self.sign_in(ctx);
+            }
+            return;
+        }
+        if self.any_active() {
+            return;
+        }
+        self.drain_updates();
+        self.end_engine();
     }
 
     /// Move the meters.
@@ -706,7 +739,7 @@ impl App {
         if key.is_some() {
             self.config.transmit = key;
         }
-        if let Err(e) = self.config.save() {
+        if let Err(e) = self.settings_to_save().save() {
             self.message = format!("Settings not saved: {e}");
         }
         self.dirty = false;
@@ -722,6 +755,7 @@ pub fn set_on_top(ctx: &egui::Context, on: bool) {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_link(ctx);
         self.drain_updates();
         self.hardware(ctx);
     }
@@ -750,7 +784,7 @@ impl eframe::App for App {
         }
 
         configure::show(self, &ctx);
-        self.stop_if_idle();
+        self.stop_if_idle(&ctx);
         if self.dirty && !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input() {
             self.save();
         }

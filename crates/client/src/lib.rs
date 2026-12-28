@@ -5,6 +5,8 @@
 pub mod audio;
 mod engine;
 pub mod gate;
+#[cfg(feature = "gateway")]
+pub mod link;
 pub mod log;
 pub mod mdc;
 mod meters;

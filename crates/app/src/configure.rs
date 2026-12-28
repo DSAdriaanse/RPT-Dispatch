@@ -4,7 +4,7 @@
 use asld_client::audio;
 use eframe::egui::{self, RichText};
 
-use crate::config::{node_key, Action, Dial, FollowMode, Input, MdcMode, Node, Server, Zone};
+use crate::config::{node_key, Action, Dial, FollowMode, Input, MdcMode, Mode, Node, Server, Zone};
 use crate::hardware::{pad, Status};
 use crate::theme::{semibold, Condition, Palette};
 use crate::{set_on_top, theme, App};
@@ -12,6 +12,7 @@ use global_hotkey::hotkey::HotKey;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Connection,
     Servers,
     Zones,
     Provisioning,
@@ -48,7 +49,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().button_padding.x = 7.0;
                 ui.spacing_mut().item_spacing.x = 4.0;
+                // A gateway looks after the servers, zones and node files.
+                let direct = !app.gateway_mode();
+                if !direct && matches!(tab, Tab::Servers | Tab::Zones | Tab::Provisioning) {
+                    tab = Tab::Connection;
+                }
                 for (t, name) in [
+                    (Tab::Connection, "Connection"),
                     (Tab::Servers, "Servers"),
                     (Tab::Zones, "Zones"),
                     (Tab::Provisioning, "Provisioning"),
@@ -58,11 +65,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     (Tab::General, "General"),
                     (Tab::Log, "Log"),
                 ] {
-                    ui.selectable_value(&mut tab, t, name);
+                    if direct || !matches!(t, Tab::Servers | Tab::Zones | Tab::Provisioning) {
+                        ui.selectable_value(&mut tab, t, name);
+                    }
                 }
             });
             ui.separator();
             egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| match tab {
+                Tab::Connection => connection(app, ui),
                 Tab::Servers => servers(app, ui),
                 Tab::Zones => zones(app, ui),
                 Tab::Provisioning => provisioning(app, ui),
@@ -100,7 +110,7 @@ fn heading(ui: &mut egui::Ui, p: &Palette, text: &str) {
 }
 
 /// Right-click to paste, as well as Ctrl+V (Cmd+V on a Mac).
-fn paste_menu(field: &egui::Response) {
+pub fn paste_menu(field: &egui::Response) {
     field.context_menu(|ui| {
         if ui.button("Paste").clicked() {
             field.request_focus();
@@ -108,6 +118,37 @@ fn paste_menu(field: &egui::Response) {
             ui.close();
         }
     });
+}
+
+/// Direct calls, or everything through a gateway.
+fn connection(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    heading(ui, &p, "How to connect");
+    let mut mode = app.config.mode;
+    ui.radio_value(&mut mode, Mode::Direct, "Directly to the repeater servers");
+    ui.radio_value(&mut mode, Mode::Gateway, "Through a gateway");
+    note(ui, &p, "Your direct servers are kept while a gateway is in use.");
+    if mode != app.config.mode {
+        let ctx = ui.ctx().clone();
+        app.set_mode(&ctx, mode);
+    }
+    if !app.gateway_mode() {
+        return;
+    }
+    heading(ui, &p, "Gateway");
+    let g = &app.config.gateway;
+    if g.signed_in {
+        ui.label(format!("Signed in as {} at {}", g.user, g.address));
+        if !app.gateway.status.is_empty() {
+            ui.label(RichText::new(&app.gateway.status).size(13.0).color(p.tint(Condition::Waiting).text));
+        }
+        if ui.button("Sign out").clicked() {
+            app.sign_out();
+        }
+        note(ui, &p, "Signing out removes your password from this computer.");
+    } else {
+        note(ui, &p, "Sign in on the main window.");
+    }
 }
 
 /// Pick which server the fields below belong to.
@@ -387,7 +428,8 @@ fn device_box(ui: &mut egui::Ui, label: &str, chosen: &mut Option<String>, devic
 
 fn sound(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
-    let idle = !app.engine_running();
+    // A gateway link takes new devices at once.
+    let idle = !app.engine_running() || app.gateway_mode();
     let mut changed = false;
     ui.add_enabled_ui(idle, |ui| {
         changed |= device_box(ui, "Microphone", &mut app.config.mic, &app.mics);
@@ -452,7 +494,9 @@ fn tones(app: &mut App, ui: &mut egui::Ui) {
     note(ui, &p, "The courtesy tone plays on servers with accurate busy detection. The active channel is the transmit node, or the one scan has stopped on. None of these are transmitted.");
 
     heading(ui, &p, "MDC1200 (sent over the air)");
-    if app.config.servers.is_empty() {
+    if app.gateway_mode() {
+        note(ui, &p, "Not available through a gateway yet.");
+    } else if app.config.servers.is_empty() {
         note(ui, &p, "Add a server first.");
     } else {
         server_box(app, ui, "mdc server");

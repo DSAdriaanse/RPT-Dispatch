@@ -182,6 +182,20 @@ impl Audio {
         Some(frame)
     }
 
+    /// The microphone is the test tone, which never runs out.
+    pub fn is_tone(&self) -> bool {
+        self.tone
+    }
+
+    /// Hold back more of `source` each time it runs dry, for audio that has
+    /// crossed a network in bursts.
+    pub fn adaptive(&self, source: u32) {
+        let mut mixer = self.mixer.lock().unwrap();
+        let (streams, gain) = mixer.sources.entry(source).or_default();
+        *gain = 1.0;
+        streams[0].adapt();
+    }
+
     pub fn set_volume(&self, volume: f32) {
         self.mixer.lock().unwrap().volume = volume.clamp(0.0, 2.0);
     }

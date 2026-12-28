@@ -4,6 +4,17 @@ A native, open-source AllStarLink client that connects directly over IAX2.
 
 **Status:** phase 3, a multi-node desktop app. See [SPEC.md](SPEC.md) and [NOTES.md](NOTES.md).
 
+## Gateway mode
+
+Under Configure, Connection, the desktop app can work through a gateway instead
+of calling the repeater servers itself. Sign in with the gateway's name or
+address, your user name and password. A gateway with its own certificate shows
+its fingerprint the first time, to compare with the one it printed at startup.
+The nodes, zones and name come from the gateway, and stay connected; your
+hotkeys, RC-28, controller, sound devices and theme stay on your computer. The
+password is kept in the system keychain until you sign out. MDC is not sent
+through a gateway yet, and the gateway's logo is not shown.
+
 ## The app
 
     cargo run --release -p asl-dispatch

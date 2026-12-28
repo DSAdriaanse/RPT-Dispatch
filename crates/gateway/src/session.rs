@@ -71,11 +71,23 @@ struct Settings {
     full_duplex: bool,
     mute_all: bool,
     follow: String,
+    /// Sent by the desktop app; a web page leaves them at their defaults.
+    talk_permit: Option<bool>,
+    talk_deny: Option<bool>,
+    courtesy: Option<bool>,
+    courtesy_active_only: Option<bool>,
+    duck_db: Option<f32>,
 }
 
 impl Settings {
     fn options(&self) -> Options {
+        let usual = Options::default();
         Options {
+            talk_permit: self.talk_permit.unwrap_or(usual.talk_permit),
+            talk_deny: self.talk_deny.unwrap_or(usual.talk_deny),
+            courtesy: self.courtesy.unwrap_or(usual.courtesy),
+            courtesy_active_only: self.courtesy_active_only.unwrap_or(usual.courtesy_active_only),
+            duck_db: self.duck_db.map_or(usual.duck_db, |d| d.clamp(-30.0, 0.0)),
             scan: self.scan,
             solo: self.solo,
             scan_resume: match self.scan_mode.as_str() {
