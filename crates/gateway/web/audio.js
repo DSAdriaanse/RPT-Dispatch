@@ -57,24 +57,58 @@ class Playback extends AudioWorkletProcessor {
     this.waited = 0;
     this.history = new Float32Array(TAPS);
     this.acc = 0;
+    // Samples held back before playing. It grows each time the sound runs dry.
+    this.target = 960; // 120 ms
+    this.idle = 0;
+    this.reset();
     this.port.onmessage = (e) => {
+      if (this.heard) {
+        this.gap = Math.max(this.gap, currentTime - this.arrived);
+        // It ran dry and more of the same sound turned up: too little in hand.
+        if (this.ranDry) {
+          this.dry += 1;
+          this.target = Math.min(this.target + 320, 3200);
+        }
+      }
+      this.heard += e.data.length;
+      this.arrived = currentTime;
+      this.ranDry = false;
       for (const s of e.data) this.queue.push(s / 32768);
-      // No more than half a second behind.
-      if (this.queue.length - this.at > 4000) this.at = this.queue.length - 4000;
+      // No more than 0.8 s behind.
+      if (this.queue.length - this.at > 6400) this.at = this.queue.length - 6400;
     };
+  }
+
+  // The figures for one stretch of received sound.
+  reset() {
+    this.heard = 0;
+    this.gap = 0;
+    this.dry = 0;
+    this.arrived = 0;
+    this.ranDry = false;
   }
 
   pull() {
     const queued = this.queue.length - this.at;
     if (!this.playing) {
       if (queued > 0) this.waited += 1;
-      // 60 ms in hand, or waited that long for a short sound.
-      if (queued < 480 && this.waited < 480) return 0;
+      else if (this.heard && (this.idle += 1) >= 8000) {
+        // A second of nothing: that sound is over.
+        this.port.postMessage({
+          seconds: this.heard / 8000, wait: Math.round(this.gap * 1000), dry: this.dry,
+          buffer: this.target / 8, rate: sampleRate,
+        });
+        this.reset();
+      }
+      // Enough in hand, or waited that long for a short sound.
+      if (queued < this.target && this.waited < this.target) return 0;
       this.playing = true;
       this.waited = 0;
     }
     if (queued <= 0) {
       this.playing = false;
+      this.ranDry = true;
+      this.idle = 0;
       this.queue = [];
       this.at = 0;
       return 0;

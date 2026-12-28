@@ -97,7 +97,9 @@ users can all be edited in the browser.
 - **Choppy transmit:** each "transmit end" line in the Activity log gives what
   arrived from the microphone and what went to the node, and the settings folder
   holds both as `last-mic.wav` and `last-sent.wav`. `last-received.wav` is what
-  was last sent to a page to play. Echo and noise removal are off unless
+  was last sent to a page to play. The activity log also has a `played` line from
+  the page itself: how long it waited for audio, how often it ran dry and whether
+  the microphone was open. `Listen only` in the menu keeps the microphone closed. Echo and noise removal are off unless
   turned on in the user's Settings.
 - **On a phone:** open the page, then in Safari use Share > Add to Home Screen,
   or in Chrome use the menu > Add to Home screen. It uses your name and logo.

@@ -39,7 +39,7 @@ const FUNCTIONS = {
 // What this browser remembers.
 const prefs = stored('asld', {
   scan: false, solo: false, scanMode: 'carrier', dwell: 3, stay: 5, fullDuplex: false, muteAll: true,
-  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, input: 'off', pad: [],
+  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, listenOnly: false, input: 'off', pad: [],
   dial: 'off', travel: 25, f1: 'channelDown', f1Hold: 'zoneUp', f2: 'channelUp', f2Hold: 'zoneDown', nodes: {},
 });
 const save = () => { try { localStorage.setItem('asld', JSON.stringify(prefs)); } catch { /* private window */ } };
@@ -174,6 +174,7 @@ const ptt = {
     if (this.held.has(source)) return;
     // Never key up with a microphone that has been taken away.
     if (audioLost()) { restoreAudio(); return; }
+    if (prefs.listenOnly) { flash('Listen only is on. Turn it off in MENU to talk.'); return; }
     this.held.add(source);
     this.confirm(true);
     render();
@@ -228,9 +229,9 @@ const ulawEncode = (sample) => {
 async function openAudio() {
   // The microphone first: opening it can change the rate the phone's sound
   // hardware runs at, and a player set up before that stutters on iOS.
-  if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+  if (navigator.audioSession) navigator.audioSession.type = prefs.listenOnly ? 'playback' : 'play-and-record';
   let stream = null;
-  try {
+  if (!prefs.listenOnly) try {
     // Echo and noise removal can chop speech up, so they are off unless asked
     // for. Received audio is muted while talking, so there is little to echo.
     const clean = prefs.micCleanup;
@@ -249,6 +250,7 @@ async function openAudio() {
   const volume = new GainNode(context, { gain: prefs.volume / 100 });
   playback.connect(volume).connect(context.destination);
   audio = { context, playback, volume, mic: stream };
+  playback.port.onmessage = (e) => send({ t: 'heard', ...e.data, mic: !!stream });
   await context.resume();
   if (!stream) return;
   stream.getAudioTracks()[0].onended = () => { if (audio?.mic === stream) restoreAudio(); };
@@ -671,6 +673,7 @@ function settings() {
       number('Volume %', 'volume', 0, 200, () => { if (audio) audio.volume.gain.value = prefs.volume / 100; }),
       check('Full duplex (headset)', 'fullDuplex', options),
       check('Mic echo and noise removal', 'micCleanup', () => flash('Press MENU and reopen the console to apply.')), check('Mute all while talking (simplex)', 'muteAll', options),
+      check('Listen only (microphone closed)', 'listenOnly', restoreAudio),
       check('High contrast (light)', 'light', theme)),
     el('h2', {}, 'Hardware'), el('div', { class: 'form' },
       field('Input', 'input', { off: 'None', rc28: 'Icom RC-28', controller: 'Game controller', keyboard: 'Space bar' },

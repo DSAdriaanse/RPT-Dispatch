@@ -48,6 +48,15 @@ enum Request {
         muted: bool,
     },
     Options(Settings),
+    /// How a stretch of received sound played on the page, for the log.
+    Heard {
+        seconds: f32,
+        wait: u32,
+        dry: u32,
+        buffer: u32,
+        rate: u32,
+        mic: bool,
+    },
 }
 
 #[derive(Deserialize, Default)]
@@ -381,6 +390,12 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                             (spec.scan, spec.muted) = (scan, muted);
                             engine.send(Command::Change(spec.clone()));
                         }
+                    }
+                    Some(Request::Heard { seconds, wait, dry, buffer, rate, mic }) => {
+                        let mic = if mic { "mic open" } else { "mic closed" };
+                        app.store.log(&user.name, &format!(
+                            "played {seconds:.1} s: longest wait {wait} ms, ran dry {dry}, buffer {buffer} ms, {rate} Hz, {mic}"
+                        ));
                     }
                     Some(Request::Options(settings)) => engine.send(Command::Options(settings.options())),
                     _ => {}
