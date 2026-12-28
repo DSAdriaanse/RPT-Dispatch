@@ -137,11 +137,25 @@ function zones(data, attempt) {
     el('button', { class: 'on', onclick: () => saveSetup(data, attempt, 'zones') }, 'Save')));
 }
 
+// A phone's home screen wants a square picture with no clear parts.
+async function squareIcon(file) {
+  const picture = await createImageBitmap(file);
+  const canvas = el('canvas', { width: '512', height: '512' });
+  const draw = canvas.getContext('2d');
+  draw.fillStyle = '#1f2937';
+  draw.fillRect(0, 0, 512, 512);
+  const scale = 440 / Math.max(picture.width, picture.height);
+  const [w, h] = [picture.width * scale, picture.height * scale];
+  draw.drawImage(picture, (512 - w) / 2, (512 - h) / 2, w, h);
+  return new Promise((done) => canvas.toBlob(done, 'image/png'));
+}
+
 function branding(data, attempt) {
   const name = input(data.brand, { maxlength: '40', placeholder: 'ASL Dispatch' });
   const upload = async (file) => {
     const response = await fetch('/api/admin/logo', { method: 'PUT', body: file });
     if (!response.ok) throw new Error(response.status === 413 ? 'The logo must be under 1 MB.' : await response.text());
+    await fetch('/api/admin/icon', { method: 'PUT', body: await squareIcon(file) });
   };
   const picture = el('img', { class: 'logo', src: `/logo?${Date.now()}`, alt: 'No logo' });
   return el('div', { class: 'card' },

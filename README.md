@@ -94,6 +94,11 @@ users can all be edited in the browser.
   down for everyone and keeps it down until one of them reconnects it. Other
   users have no connect or disconnect buttons.
 - **Branding:** set your own name and logo under Administration > Branding.
+- **On a phone:** open the page, then in Safari use Share > Add to Home Screen,
+  or in Chrome use the menu > Add to Home screen. It uses your name and logo.
+  This needs a certificate the phone trusts, so put the gateway behind a reverse
+  proxy with a real one (`--http`). Sound stops if the phone locks or the app is
+  left.
 - **Activity:** sign-ins and sign-outs, consoles opened and closed, each
   transmission with its length, and DTMF, in the Activity tab and `activity.log`.
 - **HTTPS:** on by default with a self-made certificate, because browsers allow

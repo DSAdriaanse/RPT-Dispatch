@@ -53,7 +53,7 @@ export async function loadBrand() {
   const given = await api('GET', '/api/brand').catch(() => ({ name: '', logo: false }));
   brand = { name: given.name || 'ASL Dispatch', logo: given.logo };
   document.title = brand.name;
-  if (brand.logo) document.head.append(el('link', { rel: 'icon', href: '/logo' }));
+  if (brand.logo) document.querySelector('link[rel=icon]').href = '/logo';
 }
 const logo = (kind) => (brand.logo ? el('img', { class: kind, src: '/logo', alt: '' }) : null);
 

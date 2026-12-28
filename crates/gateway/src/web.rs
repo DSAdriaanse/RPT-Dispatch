@@ -218,6 +218,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/admin/user/{name}", delete(delete_user))
         .route("/api/brand", get(brand))
         .route("/logo", get(logo))
+        .route("/icon.png", get(icon))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/api/admin/icon", put(set_icon).layer(DefaultBodyLimit::max(LARGEST_LOGO)))
         .route("/api/admin/brand", put(set_brand))
         .route("/api/admin/logo", put(set_logo).delete(remove_logo).layer(DefaultBodyLimit::max(LARGEST_LOGO)))
         .route("/ws", get(socket))
@@ -521,6 +524,29 @@ async fn logo(State(app): Shared) -> Response {
         Some((kind, bytes)) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What a phone needs to put the console on its home screen.
+async fn manifest(State(app): Shared) -> Response {
+    let name = app.store.read(|d| d.brand.clone());
+    let name = if name.is_empty() { "ASL Dispatch".to_string() } else { name };
+    let body = json!({
+        "name": name, "short_name": name, "start_url": "/", "scope": "/", "display": "standalone",
+        "background_color": "#111827", "theme_color": "#1f2937",
+        "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }],
+    });
+    ([(header::CONTENT_TYPE, "application/manifest+json")], body.to_string()).into_response()
+}
+
+async fn icon(State(app): Shared) -> Response {
+    let bytes = app.store.icon().unwrap_or_else(|| include_bytes!("../web/icon.png").to_vec());
+    ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
+}
+
+async fn set_icon(State(app): Shared, headers: HeaderMap, body: Bytes) -> Reply {
+    app.admin(&headers)?;
+    app.store.set_icon(&body).map_err(bad)?;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]

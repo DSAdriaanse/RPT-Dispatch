@@ -273,6 +273,22 @@ impl Store {
         self.folder.join("logo")
     }
 
+    fn icon_path(&self) -> PathBuf {
+        self.folder.join("icon.png")
+    }
+
+    /// The home screen icon made from the logo.
+    pub fn icon(&self) -> Option<Vec<u8>> {
+        std::fs::read(self.icon_path()).ok()
+    }
+
+    pub fn set_icon(&self, bytes: &[u8]) -> Result<(), String> {
+        if image_kind(bytes) != Some("image/png") {
+            return Err("The icon must be a PNG".into());
+        }
+        write_private(&self.icon_path(), bytes).map_err(|e| format!("Not saved: {e}"))
+    }
+
     /// The uploaded logo and its kind.
     pub fn logo(&self) -> Option<(&'static str, Vec<u8>)> {
         let bytes = std::fs::read(self.logo_path()).ok()?;
@@ -281,6 +297,10 @@ impl Store {
 
     /// Keep a new logo, or with `None` go back to having none.
     pub fn set_logo(&self, bytes: Option<&[u8]>) -> Result<(), String> {
+        // The icon belongs to the logo it was made from.
+        if bytes.is_none_or(|b| image_kind(b).is_some()) {
+            let _ = std::fs::remove_file(self.icon_path());
+        }
         let done = match bytes {
             Some(bytes) if image_kind(bytes).is_none() => return Err("The logo must be a PNG, JPEG or WebP".into()),
             Some(bytes) => write_private(&self.logo_path(), bytes),
