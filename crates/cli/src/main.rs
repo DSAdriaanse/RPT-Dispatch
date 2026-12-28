@@ -94,6 +94,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         accurate_busy: false,
         courtesy_delay: Duration::ZERO,
         busy_lockout: false,
+        listen_only: false,
+        dtmf: true,
         mdc: Mdc::default(),
         scan: false,
         muted: false,

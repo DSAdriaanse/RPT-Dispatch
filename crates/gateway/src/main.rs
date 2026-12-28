@@ -1,0 +1,169 @@
+//! ASL Dispatch gateway: user accounts and a web client in front of the nodes.
+//!
+//! Run it and browse to it. Everything else is set up on the web page.
+
+mod session;
+mod store;
+mod web;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum_server::tls_rustls::RustlsConfig;
+
+const HELP: &str = "Usage: asld-gateway [options]
+
+  --listen ADDRESS   where to serve (default 0.0.0.0:8073)
+  --data FOLDER      where settings are kept (default: asld-gateway-data
+                     beside the program)
+  --http             serve plain HTTP, behind a reverse proxy that does HTTPS
+  --import FILE      load servers, nodes and zones from a node file exported
+                     by the desktop app. A nodes.json beside the program is
+                     loaded by itself the first time.
+  --node-login USER  the login the gateway uses on the node servers that have
+                     none yet. The password is read from ASLD_NODE_PASSWORD,
+                     or typed when asked.
+  --reset-admin      set the admin account back to the default password
+
+It runs in this terminal with no window, so it suits a server. Stop it with
+Ctrl+C.
+";
+
+struct Args {
+    listen: SocketAddr,
+    data: PathBuf,
+    http: bool,
+    reset_admin: bool,
+    import: Option<PathBuf>,
+    node_login: Option<String>,
+}
+
+fn arguments() -> Result<Args, String> {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("asld-gateway-data")));
+    let mut args = Args {
+        listen: ([0, 0, 0, 0], 8073).into(),
+        data: beside.unwrap_or_else(|| "asld-gateway-data".into()),
+        http: false,
+        reset_admin: false,
+        import: None,
+        node_login: None,
+    };
+    let mut given = std::env::args().skip(1);
+    while let Some(arg) = given.next() {
+        let mut value = || given.next().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--listen" => args.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
+            "--data" => args.data = value()?.into(),
+            "--http" => args.http = true,
+            "--reset-admin" => args.reset_admin = true,
+            "--import" => args.import = Some(value()?.into()),
+            "--node-login" => args.node_login = Some(value()?),
+            _ => return Err(HELP.into()),
+        }
+    }
+    Ok(args)
+}
+
+/// A certificate of our own, made once. Browsers allow the microphone only
+/// over HTTPS.
+async fn certificate(folder: &std::path::Path) -> Result<RustlsConfig, String> {
+    let (cert, key) = (folder.join("cert.pem"), folder.join("key.pem"));
+    if !cert.exists() || !key.exists() {
+        let mut names = vec!["localhost".to_string()];
+        names.extend(std::env::var("HOSTNAME").ok().filter(|n| !n.is_empty()));
+        let made = rcgen::generate_simple_self_signed(names).map_err(|e| e.to_string())?;
+        store::write_private(&cert, made.cert.pem().as_bytes()).map_err(|e| e.to_string())?;
+        store::write_private(&key, made.signing_key.serialize_pem().as_bytes()).map_err(|e| e.to_string())?;
+    }
+    RustlsConfig::from_pem_file(cert, key).await.map_err(|e| format!("certificate: {e}"))
+}
+
+fn node_password() -> Result<String, String> {
+    if let Ok(password) = std::env::var("ASLD_NODE_PASSWORD") {
+        return Ok(password);
+    }
+    // Typed characters show: there is no portable way to hide them here.
+    eprint!("Node login password: ");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+async fn run(args: Args) -> Result<(), String> {
+    let store = store::Store::open(args.data.clone())?;
+    if args.reset_admin {
+        store.change(|data| {
+            data.users.retain(|u| !u.name.eq_ignore_ascii_case(store::DEFAULT_ADMIN));
+            data.users.push(store::User {
+                name: store::DEFAULT_ADMIN.into(),
+                hash: store::hash(store::DEFAULT_PASSWORD),
+                admin: true,
+                dtmf: true,
+                must_change: true,
+                ..store::User::default()
+            });
+            Ok(())
+        })?;
+        store.log("console", "admin password reset");
+    }
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("nodes.json")));
+    let first = store.read(|d| d.servers.is_empty());
+    if let Some(file) = args.import.clone().or_else(|| beside.filter(|f| first && f.exists())) {
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let count = store.change(|d| d.import(&text))?;
+        store.log("console", &format!("imported {count} nodes from {}", file.display()));
+        println!("Loaded {count} nodes from {}", file.display());
+    }
+    if let Some(user) = &args.node_login {
+        let password = node_password()?;
+        store.change(|data| {
+            for server in data.servers.iter_mut().filter(|s| s.password.is_empty()) {
+                (server.user, server.password) = (user.clone(), password.clone());
+            }
+            Ok(())
+        })?;
+    }
+    let unchanged = store.read(|d| d.users.iter().any(|u| u.must_change && u.name == store::DEFAULT_ADMIN));
+    let store_needs: Vec<String> =
+        store.read(|d| d.servers.iter().filter(|s| s.password.is_empty()).map(|s| s.host.clone()).collect());
+    let app = web::router(Arc::new(web::App::new(store, !args.http)));
+    let service = app.into_make_service_with_connect_info::<SocketAddr>();
+
+    let scheme = if args.http { "http" } else { "https" };
+    let port = args.listen.port();
+    println!("ASL Dispatch gateway {}", env!("CARGO_PKG_VERSION"));
+    println!("Open {scheme}://localhost:{port}  (from another computer, use this one's name or address)");
+    println!("Settings are in {}", args.data.display());
+    if !store_needs.is_empty() {
+        println!("Still needs a node login: {}", store_needs.join(", "));
+    }
+    if unchanged {
+        println!("Sign in as \"{}\" with password \"{}\".", store::DEFAULT_ADMIN, store::DEFAULT_PASSWORD);
+    }
+    if args.http {
+        axum_server::bind(args.listen).serve(service).await.map_err(|e| e.to_string())
+    } else {
+        let tls = certificate(&args.data).await?;
+        axum_server::bind_rustls(args.listen, tls).serve(service).await.map_err(|e| e.to_string())
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    // The other provider needs a C toolchain to build on Windows.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
+    let result = match arguments() {
+        Ok(args) => tokio::select! {
+            result = run(args) => result,
+            _ = tokio::signal::ctrl_c() => Ok(()),
+        },
+        Err(text) => Err(text),
+    };
+    if let Err(why) = result {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
+}

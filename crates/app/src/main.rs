@@ -254,6 +254,8 @@ impl App {
             accurate_busy: server.accurate_busy,
             courtesy_delay: Duration::from_millis(server.courtesy_delay_ms.min(10_000)),
             busy_lockout: server.busy_lockout,
+            listen_only: false,
+            dtmf: true,
             mdc: server.mdc.for_engine(),
             scan: node.scan,
             muted: node.muted,

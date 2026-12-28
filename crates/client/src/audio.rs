@@ -22,7 +22,6 @@ struct Mixer {
 }
 
 impl Mixer {
-    #[cfg(any(feature = "audio", test))]
     fn next(&mut self) -> i16 {
         let mut sum = 0.0;
         for (jitter, gain) in self.sources.values_mut() {
@@ -34,6 +33,37 @@ impl Mixer {
             self.deny_phase = self.deny_phase.wrapping_add(1);
         }
         (sum * self.volume).clamp(-32768.0, 32767.0) as i16
+    }
+}
+
+/// The far end of audio that is not this computer's: a front end elsewhere
+/// supplies the microphone and takes what would be played.
+#[derive(Clone)]
+pub struct Remote {
+    mic: Queue,
+    mixer: Arc<Mutex<Mixer>>,
+}
+
+impl Default for Remote {
+    fn default() -> Self {
+        Remote { mic: Queue::default(), mixer: Arc::new(Mutex::new(Mixer { volume: 1.0, ..Mixer::default() })) }
+    }
+}
+
+impl Remote {
+    /// Microphone audio at 8 kHz. No more than 200 ms is held.
+    pub fn push_mic(&self, samples: &[i16]) {
+        let mut queue = self.mic.lock().unwrap();
+        queue.extend(samples);
+        while queue.len() > 1600 {
+            queue.pop_front();
+        }
+    }
+
+    /// The next 20 ms of speaker audio. Call this every 20 ms.
+    pub fn pull(&self) -> [i16; 160] {
+        let mut mixer = self.mixer.lock().unwrap();
+        std::array::from_fn(|_| mixer.next())
     }
 }
 
@@ -75,6 +105,19 @@ impl Audio {
             audio.note = Some("Built without audio: use --tone to transmit.".into());
         }
         audio
+    }
+
+    /// No sound devices: audio goes to and from `remote`.
+    pub fn remote(remote: &Remote) -> Self {
+        Audio {
+            mic: remote.mic.clone(),
+            mixer: remote.mixer.clone(),
+            tone: false,
+            phase: Default::default(),
+            note: None,
+            #[cfg(feature = "audio")]
+            _streams: Vec::new(),
+        }
     }
 
     pub fn note(&self) -> Option<&str> {

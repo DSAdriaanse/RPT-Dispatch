@@ -1,0 +1,101 @@
+/* The desktop app's look: dark slate, and a light high-contrast theme. */
+:root {
+  --page: #111827; --header: #1f2937; --card: #1f2937; --line: #374151; --field: #111827;
+  --button: #374151; --text: #f3f4f6; --muted: #9ca3af; --accent: #2563eb; --tx: #dc2626; --bw: 1px;
+  --off-fill: #1f2937; --off-line: #4b5563; --off-text: #9ca3af;
+  --wait-fill: #292524; --wait-line: #854d0e; --wait-text: #fbbf24;
+  --clear-fill: #10263c; --clear-line: #155e75; --clear-text: #38bdf8;
+  --rx-fill: #10292e; --rx-line: #0f766e; --rx-text: #34d399;
+  --tx-fill: #2a1c29; --tx-line: #b91c1c; --tx-text: #f87171;
+}
+:root.light {
+  --page: #fff; --header: #f1f3f5; --card: #fff; --line: #000; --field: #fff;
+  --button: #e9ecef; --text: #000; --muted: #262626; --accent: #0b3d91; --tx: #b00000; --bw: 2px;
+  --off-fill: #f1f3f5; --off-line: #404040; --off-text: #262626;
+  --wait-fill: #fff3c4; --wait-line: #805200; --wait-text: #5c3b00;
+  --clear-fill: #e3efff; --clear-line: #0b3d91; --clear-text: #0b3d91;
+  --rx-fill: #d9f7df; --rx-line: #00661c; --rx-text: #004d15;
+  --tx-fill: #ffe0e0; --tx-line: #b00000; --tx-text: #8a0000;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text);
+  font: 14px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, select { background: var(--button); border: var(--bw) solid var(--line); border-radius: 8px;
+  min-height: 34px; padding: 4px 12px; cursor: pointer; }
+button { font-weight: 600; }
+button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .45; cursor: default; }
+input, textarea { background: var(--field); border: var(--bw) solid var(--line); border-radius: 8px;
+  padding: 6px 10px; min-height: 34px; min-width: 0; }
+input[type=checkbox] { min-height: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+h2 { font-size: 15px; margin: 18px 0 8px; }
+.muted { color: var(--muted); }
+.error { color: var(--tx-text); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+
+header { background: var(--header); border-bottom: var(--bw) solid var(--line); padding: 12px 16px; }
+header .row { max-width: 640px; margin: 0 auto; }
+header .row + .row { margin-top: 10px; }
+header h1 { font-size: 16px; margin: 0; }
+header small { color: var(--muted); display: block; font-size: 11px; letter-spacing: .04em; }
+header .tools button { flex: 1; }
+main { max-width: 640px; margin: 0 auto; padding: 12px 16px 130px; }
+main.wide { max-width: 900px; padding-bottom: 40px; }
+
+.card { background: var(--card); border: var(--bw) solid var(--line); border-radius: 12px; padding: 10px 12px;
+  margin-bottom: 8px; }
+.node { background: var(--off-fill); border-color: var(--off-line); }
+.node.wait { background: var(--wait-fill); border-color: var(--wait-line); }
+.node.clear { background: var(--clear-fill); border-color: var(--clear-line); }
+.node.rx { background: var(--rx-fill); border-color: var(--rx-line); }
+.node.tx { background: var(--tx-fill); border-color: var(--tx-line); }
+.node.chosen { border: 3px solid var(--accent); }
+.node .title { display: flex; gap: 12px; align-items: baseline; }
+.node .number { color: var(--muted); font-family: ui-monospace, monospace; }
+.node .name { font-size: 18px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.node .state { font-size: 12px; font-weight: 600; color: var(--off-text); }
+.node.wait .state { color: var(--wait-text); }
+.node.clear .state { color: var(--clear-text); }
+.node.rx .state { color: var(--rx-text); }
+.node.tx .state { color: var(--tx-text); }
+.node .why { color: var(--muted); font-size: 12px; }
+.meter { height: 9px; margin: 8px 0; border-radius: 3px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--rx-text); transition: width .1s linear; }
+.node .controls { display: flex; gap: 6px; }
+.node .controls button { font-size: 12px; padding: 0 9px; }
+.node .controls .talk { flex: 1; font-size: 13px; }
+button.talk { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button.talk.keyed { background: var(--tx); border-color: var(--tx); color: #fff; }
+
+.switch { display: inline-flex; border: var(--bw) solid var(--line); border-radius: 8px; background: var(--field); }
+.switch button { border: 0; background: none; min-height: 30px; }
+.switch button.on { background: var(--accent); }
+
+footer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--header);
+  border-top: var(--bw) solid var(--line); padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); }
+footer .in { max-width: 640px; margin: 0 auto; }
+footer .status { min-height: 22px; font-size: 13px; margin-bottom: 6px; }
+footer .row { flex-wrap: nowrap; align-items: stretch; }
+footer button { border-radius: 12px; height: 72px; }
+footer .hardware { width: 104px; font-size: 13px; line-height: 1.2; }
+footer .hardware.on { background: var(--wait-fill); border: 2px solid var(--wait-text); color: var(--wait-text); }
+footer .talk { flex: 1; font-size: 19px; }
+footer .talk span { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.keypad button { height: 44px; font-size: 17px; }
+.form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; align-items: center; }
+.center { max-width: 340px; margin: 12vh auto; padding: 0 16px; }
+.center input, .center button { width: 100%; margin-bottom: 10px; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; padding: 5px 8px 5px 0; vertical-align: middle; }
+.scroll { overflow-x: auto; }
+pre { white-space: pre-wrap; font-size: 12px; margin: 0; }
+.gap-top { margin-top: 8px; }
+.gap-bottom { margin-bottom: 6px; }
+.member { display: block; margin-top: 6px; }
+.wide-text { width: 100%; margin: 8px 0; }

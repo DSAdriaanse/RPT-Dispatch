@@ -68,3 +68,48 @@ Linux needs `libasound2-dev` to build.
 GPL-3.0-or-later.
 
 The bundled Inter font is under the SIL Open Font License 1.1.
+
+## Gateway and web console
+
+`asld-gateway` is a separate server program. Users sign in to it from a browser
+and get the nodes they have been given, with one login and no node passwords.
+The desktop app does not need it.
+
+```
+asld-gateway --import nodes.json --node-login iaxrpt
+```
+
+Then open `https://<that computer>:8073` and sign in as `admin` / `admin`. A new
+password is required at once, and the default works only from the local network.
+`nodes.json` is the file the desktop app exports (Configure > Provisioning); one
+placed beside the program is loaded on first start. Servers, nodes, zones and
+users can all be edited in the browser.
+
+- **HTTPS:** on by default with a self-made certificate, because browsers allow
+  the microphone only over HTTPS. Behind a reverse proxy that does HTTPS, use
+  `--http`; the proxy must pass WebSockets, keep the `Host` header and send
+  `X-Forwarded-For` and `X-Forwarded-Proto`. Without `X-Forwarded-For`, everyone
+  through the proxy looks local, so change the default password first.
+- **Settings** are in `asld-gateway-data` beside the program (or `--data`). The
+  file holds the node passwords, so keep it private.
+- **Forgot the password:** `asld-gateway --reset-admin`.
+- **Hardware in the browser:** the RC-28 needs Chrome or Edge. Game controllers
+  and the space bar work only while the page is in front.
+- **Not yet:** MDC1200, and sign-in to the gateway from the desktop app.
+
+To run it as a Linux service, save as `/etc/systemd/system/asld-gateway.service`:
+
+```
+[Unit]
+Description=ASL Dispatch gateway
+After=network-online.target
+
+[Service]
+ExecStart=/opt/asld-gateway/asld-gateway --data /var/lib/asld-gateway
+DynamicUser=yes
+StateDirectory=asld-gateway
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```

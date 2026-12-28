@@ -25,3 +25,9 @@ jobs:
           path: |
             target/release/asld-cli
             target/release/asld-cli.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asld-gateway-${{ runner.os }}
+          path: |
+            target/release/asld-gateway
+            target/release/asld-gateway.exe

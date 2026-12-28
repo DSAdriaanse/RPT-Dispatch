@@ -220,3 +220,16 @@ After phase 6, an optional server that lets outside users work the nodes from a 
 - [ ] Whether a clicked link should also offer to move transmit selection
 - [ ] Which DTMF command buttons ship in the profile
 - [ ] Code signing for Windows and macOS releases
+
+## Gateway (built, first version)
+
+A separate program, `asld-gateway`; the desktop app keeps connecting directly.
+
+- Each signed-in page runs the same engine as the app, with the browser as its
+  microphone and speaker, so the transmit gate, time-out and busy lockout apply.
+- One login per node server, held by the gateway. Users never see it.
+- Per user: listen or talk for each node, DTMF permission, disable.
+- PTT must be confirmed continuously; a lost page or network unkeys.
+- Audio is G.711 over the page's WebSocket (TCP), not WebRTC.
+- Activity log records sign-ins, connections, key-ups and DTMF.
+- Later: sign-in from the desktop app, MDC1200, two-factor sign-in.

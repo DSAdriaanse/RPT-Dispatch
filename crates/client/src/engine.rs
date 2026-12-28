@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use asld_core::{ulaw, Call, Config, Event};
 
-use crate::audio::Audio;
+use crate::audio::{Audio, Remote};
 use crate::gate::Gate;
 use crate::log::Log;
 use crate::meters::Meters;
@@ -35,6 +35,10 @@ pub struct NodeSpec {
     pub courtesy_delay: Duration,
     /// Refuse to key while the node is receiving.
     pub busy_lockout: bool,
+    /// Refuse to key: this user may only listen.
+    pub listen_only: bool,
+    /// DTMF, which can command the node, is allowed.
+    pub dtmf: bool,
     pub mdc: Mdc,
     pub scan: bool,
     pub muted: bool,
@@ -167,6 +171,16 @@ pub struct Engine {
 impl Engine {
     /// `wake` is called after each update, so a front end can redraw.
     pub fn start(start: Start, wake: impl Fn() + Send + 'static) -> Engine {
+        Engine::spawn(start, None, wake)
+    }
+
+    /// An engine whose microphone and speaker are elsewhere.
+    pub fn start_remote(start: Start) -> (Engine, Remote) {
+        let remote = Remote::default();
+        (Engine::spawn(start, Some(remote.clone()), || {}), remote)
+    }
+
+    fn spawn(start: Start, remote: Option<Remote>, wake: impl Fn() + Send + 'static) -> Engine {
         let (commands, command_rx) = mpsc::channel();
         let (update_tx, updates) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
@@ -175,7 +189,11 @@ impl Engine {
                 let _ = update_tx.send(u);
                 wake();
             });
-            Worker::new(start, command_rx, report).run();
+            let audio = match &remote {
+                Some(remote) => Audio::remote(remote),
+                None => Audio::open(start.tone, start.mic.as_deref(), start.speaker.as_deref()),
+            };
+            Worker::new(start, audio, command_rx, report).run();
             let _ = done_tx.send(());
         });
         Engine { commands, updates, done }
@@ -291,7 +309,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(start: Start, commands: Receiver<Command>, report: Report) -> Self {
+    fn new(start: Start, audio: Audio, commands: Receiver<Command>, report: Report) -> Self {
         let log = match Log::open(start.log.as_deref()) {
             Ok(log) => log,
             Err(e) => {
@@ -299,7 +317,6 @@ impl Worker {
                 Log::open(None).expect("no file to open")
             }
         };
-        let audio = Audio::open(start.tone, start.mic.as_deref(), start.speaker.as_deref());
         audio.set_volume(start.options.volume);
         if let Some(note) = audio.note() {
             report(Update::Notice(note.to_string()));
@@ -406,7 +423,8 @@ impl Worker {
                 }
             }
             Command::Dtmf(digits) => match self.selected.and_then(|id| self.nodes.get_mut(&id)) {
-                Some(node) => node.digits.extend(digits.chars()),
+                Some(node) if node.spec.dtmf => node.digits.extend(digits.chars()),
+                Some(_) => (self.report)(Update::Notice("DTMF is not allowed here".into())),
                 None => (self.report)(Update::Notice("No node selected for DTMF".into())),
             },
             Command::Options(options) => {
@@ -440,6 +458,7 @@ impl Worker {
                 Some(n) if !matches!(&n.state, State::Active(a) if a.call.is_up()) => {
                     Some(format!("{} is not connected", n.spec.label))
                 }
+                Some(n) if n.spec.listen_only => Some(format!("{} is listen only", n.spec.label)),
                 // Our own transmission can leave the node busy for a moment.
                 Some(n) if n.busy && n.spec.busy_lockout && self.sending.is_none() => {
                     Some(format!("{} is busy", n.spec.label))
