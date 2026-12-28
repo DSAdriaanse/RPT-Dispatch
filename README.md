@@ -14,7 +14,8 @@ it holds no usernames or passwords. Then enter your username and password under
 CONFIGURE, Servers, and press Connect all.
 
 **Hardware PTT.** An Icom RC-28 and a keyboard combination (CONFIGURE, Hardware)
-transmit only while **ARM** is lit, and it starts off. On the RC-28, TRANSMIT is
+are used only while **Hardware Control** is lit, and it starts off. Releasing it
+leaves both for other programs. On the RC-28, TRANSMIT is
 always push to talk; the dial changes channel or volume; F1 and F2 each take a
 press and a one second hold action. Sole use of the RC-28 is taken on Windows and
 macOS if no other program has it open first; Linux cannot do that. Linux also

@@ -31,6 +31,8 @@ pub enum Event {
 pub enum Status {
     #[default]
     Off,
+    /// Hardware control is off: other programs may use the RC-28.
+    Released,
     Missing,
     Connected {
         sole: bool,
@@ -41,7 +43,8 @@ pub enum Status {
 /// Shared with the hardware thread.
 #[derive(Default)]
 pub struct Shared {
-    pub armed: AtomicBool,
+    /// Hardware control: the devices are ours, and may transmit.
+    pub engaged: AtomicBool,
     key_down: AtomicBool,
     /// For the lights.
     pub transmitting: AtomicBool,
@@ -153,7 +156,8 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
 
     while !shared.stop.load(Ordering::SeqCst) {
         let settings = shared.settings.lock().unwrap().clone();
-        if !settings.rc28 || sole_wanted != settings.sole_use {
+        let engaged = shared.engaged.load(Ordering::SeqCst);
+        if !settings.rc28 || !engaged || sole_wanted != settings.sole_use {
             sole_wanted = settings.sole_use;
             if let Some(mut open) = device.take() {
                 let _ = open.port.write(&rc28::led_report(Leds::default()));
@@ -162,6 +166,8 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
         }
         if !settings.rc28 {
             report(Status::Off);
+        } else if !engaged {
+            report(Status::Released);
         } else if device.is_none() && looked.is_none_or(|t| t.elapsed() >= LOOK_FOR_DEVICE) {
             looked = Some(Instant::now());
             match port::open(settings.sole_use) {
@@ -212,8 +218,7 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
             Dial::Volume | Dial::Off => {}
         }
 
-        let armed = shared.armed.load(Ordering::SeqCst);
-        let down = arbiter.update(now, armed, [ptt, shared.key_down.load(Ordering::SeqCst)]);
+        let down = arbiter.update(now, engaged, [ptt, shared.key_down.load(Ordering::SeqCst)]);
         if down != keyed || (down && now.duration_since(confirmed) >= CONFIRM) {
             (keyed, confirmed) = (down, now);
             if let Some(engine) = shared.engine.lock().unwrap().as_ref() {

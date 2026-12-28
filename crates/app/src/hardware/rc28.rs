@@ -124,7 +124,7 @@ impl Detent {
     }
 }
 
-/// The two hardware PTT inputs, behind the arm switch. An input keys only if it
+/// The two hardware PTT inputs, behind the Hardware Control switch. An input keys only if it
 /// is pressed while armed: arming, or waking, with it already down does nothing.
 #[derive(Debug, Default)]
 pub struct Arbiter {

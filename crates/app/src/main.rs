@@ -427,20 +427,23 @@ impl App {
     /// Hand the controller and hotkey settings to the hardware.
     pub fn apply_hardware(&mut self) {
         self.devices.configure(&self.config.hardware);
-        let hotkey = self.config.hardware.hotkey.clone().filter(|_| !self.capturing);
+        let wanted = self.engaged() && !self.capturing;
+        let hotkey = self.config.hardware.hotkey.clone().filter(|_| wanted);
         if let Err(why) = self.devices.set_hotkey(hotkey.as_deref()) {
             self.record(why.clone());
             self.message = why;
         }
     }
 
-    pub fn armed(&self) -> bool {
-        self.devices.shared.armed.load(Ordering::SeqCst)
+    pub fn engaged(&self) -> bool {
+        self.devices.shared.engaged.load(Ordering::SeqCst)
     }
 
-    pub fn set_armed(&mut self, on: bool) {
-        self.devices.shared.armed.store(on, Ordering::SeqCst);
-        self.record(if on { "Hardware PTT armed" } else { "Hardware PTT disarmed" });
+    pub fn set_engaged(&mut self, on: bool) {
+        self.devices.shared.engaged.store(on, Ordering::SeqCst);
+        self.record(if on { "Hardware control on" } else { "Hardware control released" });
+        self.message.clear();
+        self.apply_hardware();
     }
 
     /// Carry out what the knob and F buttons asked for.

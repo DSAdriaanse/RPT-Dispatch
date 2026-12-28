@@ -96,7 +96,7 @@ Every PTT source is hold-to-talk by default and passes through one gate, so the 
 | Rule | Behavior |
 | --- | --- |
 | Hotkey choice | Unbound until set; requires two modifiers plus a key, such as Ctrl+Alt+F12 |
-| Arm switch | Hotkey and RC-28 PTT do nothing until armed; app starts disarmed |
+| Hardware Control switch | Off (at startup) releases the RC-28 and hotkey to other programs; on takes them back. They key only while it is on |
 | Release | Key-up on release, device unplug, screen lock, sleep or lost connection |
 | Time-out timer | Forces unkey at the server’s limit (180 s default) and requires a fresh press |
 | Indicator | A clear transmit banner names the keyed node |
@@ -131,6 +131,7 @@ Proposed direction: a calm modern dispatch console, where the screen stays quiet
 ### Controls (built)
 
 - **RC-28:** TRANSMIT is fixed. Dial is channel (stiff, adjustable), volume or off. F1 and F2 each have a press and a 1 s hold action: channel up or down, zone up or down, mute, set TX to received, or nothing.
+- **Hardware Control:** a main-screen switch. Off (at startup) releases the RC-28 and hotkey to other programs.
 - **Sole use:** taken on Windows and macOS when the app opens the RC-28 first. Not possible on Linux.
 - **While transmitting:** mute all (default), mute current, or full duplex, which needs a headset.
 

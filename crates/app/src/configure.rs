@@ -489,7 +489,7 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let status = app.devices.status();
     let mut changed = false;
-    note(ui, &p, "The RC-28 and hotkey transmit only while the ARM button is lit. It starts off.");
+    note(ui, &p, "The RC-28 and hotkey are used only while HARDWARE CONTROL is lit. Off, other programs may use them.");
 
     heading(ui, &p, "Icom RC-28");
     let h = &mut app.config.hardware;
@@ -497,6 +497,7 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
     changed |= ui.add_enabled(h.rc28, egui::Checkbox::new(&mut h.sole_use, "Keep other programs off it")).changed();
     let state = match status {
         Status::Off => "Not in use.".to_string(),
+        Status::Released => "Released. Press HARDWARE CONTROL to take it.".to_string(),
         Status::Missing => "Not plugged in.".to_string(),
         Status::Connected { sole: true } => "Connected. Only this app can use it.".to_string(),
         Status::Connected { sole: false } if h.sole_use => {

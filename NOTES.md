@@ -67,6 +67,8 @@
   every half second.
 - RC-28 report layout from FlexRC-28. Nothing here has been tried on a real
   RC-28, and the Windows exclusive open has only been compiled.
+- Hardware Control (the former arm switch) also closes the RC-28 and unregisters
+  the hotkey when off.
 - Tested on Linux/X11: the hotkey keys only when armed, and a key already down
   when arming does not. X11 never delivers Ctrl+Alt+F1 to F12.
 - Screen lock is not detected; the time-out timer is the backstop.

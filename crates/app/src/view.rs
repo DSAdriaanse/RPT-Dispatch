@@ -124,7 +124,7 @@ fn notice(app: &mut App, ui: &mut egui::Ui) {
         // A refusal matters more than traffic elsewhere.
         if let Some(id) = elsewhere.filter(|_| app.denied.is_none()) {
             ui.horizontal(|ui| {
-                if ui.button("Move TX there").clicked() {
+                if ui.button("Move Here").clicked() {
                     app.select(id);
                 }
                 let text = format!("{} is receiving", app.title(id));
@@ -224,31 +224,37 @@ fn talk_button(app: &mut App, ui: &mut egui::Ui, rect: Rect, hold: Hold, big: bo
 }
 
 /// The talk button at the bottom keys the transmit node.
-/// Lit while hardware PTT is live.
-fn arm_button(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
+/// Lit while the RC-28 and hotkey are ours. Off, they are left for other programs.
+fn hardware_button(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     let p = app.palette();
-    let armed = app.armed();
-    let response = ui.interact(rect, ui.scope_id().with("arm"), Sense::click());
+    let on = app.engaged();
+    let response = ui.interact(rect, ui.scope_id().with("hardware"), Sense::click());
     let tint = p.tint(Condition::Waiting);
-    let (fill, border) = if armed { (tint.fill, tint.text) } else { (p.page, p.line) };
+    let (fill, border) = if on { (tint.fill, tint.text) } else { (p.page, p.line) };
     ui.painter().rect(rect, CornerRadius::same(12), fill, Stroke::new(2.0, border), StrokeKind::Inside);
-    let (text, color) = if armed { ("ARMED", tint.text) } else { ("ARM", p.muted) };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, semibold(15.0), color);
-    if response.on_hover_text("Lets the RC-28 and hotkey transmit").clicked() {
-        app.set_armed(!armed);
+    let color = if on { tint.text } else { p.muted };
+    // Sole use was wanted and not had: say so on the button.
+    let shared = app.config.hardware.sole_use && app.devices.status() == Status::Connected { sole: false };
+    let lines: &[&str] = if shared { &["HARDWARE", "CONTROL", "(shared)"] } else { &["HARDWARE", "CONTROL"] };
+    let top = rect.center().y - (lines.len() as f32 - 1.0) * 8.0;
+    for (i, line) in lines.iter().enumerate() {
+        let at = egui::pos2(rect.center().x, top + i as f32 * 16.0);
+        ui.painter().text(at, Align2::CENTER_CENTER, line, semibold(13.0), color);
+    }
+    let hint = if on { "Release the RC-28 and hotkey" } else { "Take the RC-28 and hotkey" };
+    if response.on_hover_text(hint).clicked() {
+        app.set_engaged(!on);
     }
 }
 
 fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let (mut rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), Sense::hover());
-    // The arm switch for the RC-28 and hotkey, only where there is one to arm.
-    let hardware = app.config.hardware.hotkey.is_some()
-        || matches!(app.devices.status(), Status::Connected { .. } | Status::Failed(_));
-    if hardware {
-        let side = Rect::from_min_size(rect.min, egui::vec2(84.0, rect.height()));
+    // Only where there is hardware to control.
+    if app.config.hardware.rc28 || app.config.hardware.hotkey.is_some() {
+        let side = Rect::from_min_size(rect.min, egui::vec2(100.0, rect.height()));
         rect.min.x = side.max.x + ui.spacing().item_spacing.x;
-        arm_button(app, ui, side);
+        hardware_button(app, ui, side);
     }
     match app.selected {
         Some(id) => talk_button(app, ui, rect, Hold { id, on_card: false }, true),
