@@ -172,6 +172,8 @@ const ptt = {
   sent: 0,
   press(source) {
     if (this.held.has(source)) return;
+    // Never key up with a microphone that has been taken away.
+    if (audioLost()) { restoreAudio(); return; }
     this.held.add(source);
     this.confirm(true);
     render();
@@ -226,6 +228,8 @@ const ulawEncode = (sample) => {
 async function openAudio() {
   const context = new AudioContext();
   await context.audioWorklet.addModule('/audio.js');
+  // Another app, a call or the lock screen can take the sound away.
+  context.onstatechange = () => { if (audio?.context === context) noticeAudio(); };
   const playback = new AudioWorkletNode(context, 'playback', { outputChannelCount: [2] });
   const volume = new GainNode(context, { gain: prefs.volume / 100 });
   playback.connect(volume).connect(context.destination);
@@ -248,12 +252,59 @@ async function openAudio() {
       state.socket.send(Uint8Array.from(e.data, ulawEncode));
     };
     audio.mic = stream;
+    stream.getAudioTracks()[0].onended = () => { if (audio?.mic === stream) restoreAudio(); };
   } catch {
     state.message = location.protocol === 'https:' || location.hostname === 'localhost'
       ? 'No microphone: you can listen only. Allow it in the browser and reload.'
       : 'Browsers allow the microphone only over HTTPS: you can listen only.';
   }
 }
+
+// iPhones and iPads cut the microphone off when locked or left, and do not give
+// it back to the same page on their own.
+const APPLE_TOUCH = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const LOST = 'Sound was interrupted. Tap anywhere to restore it.';
+
+function audioLost() {
+  if (!audio) return true;
+  const track = audio.mic?.getAudioTracks()[0];
+  return audio.context.state !== 'running' || (!!track && (track.readyState !== 'live' || track.muted));
+}
+function noticeAudio() {
+  const message = audioLost() ? LOST : state.message === LOST ? '' : state.message;
+  if (message === state.message) return;
+  state.message = message;
+  render();
+}
+function closeAudio() {
+  if (!audio) return;
+  const { context, mic } = audio;
+  audio = null;
+  mic?.getTracks().forEach((t) => t.stop());
+  context.close().catch(() => {});
+}
+let restoring = null;
+function restoreAudio() {
+  restoring ??= (async () => {
+    closeAudio();
+    await openAudio().catch(() => {});
+    // Locked again while it was being rebuilt.
+    if (document.hidden && APPLE_TOUCH) closeAudio();
+    restoring = null;
+    noticeAudio();
+  })();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!state.socket) return;
+  if (document.hidden) {
+    // Let go of the sound once and cleanly, rather than have it pulled away.
+    if (APPLE_TOUCH) { ptt.releaseAll(); closeAudio(); }
+  } else if (audioLost()) {
+    restoreAudio();
+  }
+});
+// iOS may only allow sound to start from a touch.
+addEventListener('pointerdown', () => { if (state.socket && audioLost()) restoreAudio(); }, true);
 
 // ---- connection to the gateway ----
 async function console_() {
@@ -269,7 +320,7 @@ function open() {
   let reload = false;
   socket.onmessage = (e) => {
     if (typeof e.data !== 'string') {
-      audio.playback.port.postMessage(Int16Array.from(new Uint8Array(e.data), ulawDecode));
+      audio?.playback.port.postMessage(Int16Array.from(new Uint8Array(e.data), ulawDecode));
       return;
     }
     const m = JSON.parse(e.data);
@@ -462,7 +513,7 @@ const rc28 = {
   turn(by) {
     if (prefs.dial === 'volume') {
       prefs.volume = Math.max(0, Math.min(200, prefs.volume + Math.sign(by)));
-      audio.volume.gain.value = prefs.volume / 100;
+      if (audio) audio.volume.gain.value = prefs.volume / 100;
       save();
     } else if (prefs.dial === 'channel') {
       if (performance.now() - this.lastTurn > 400 || Math.sign(by) !== Math.sign(this.travel)) this.travel = 0;
@@ -613,7 +664,7 @@ function settings() {
       number('Quiet for (s)', 'dwell', 1, 60, options), number('Stay for (s)', 'stay', 1, 300, options),
       field('Other traffic', 'follow', { manual: 'Keep transmit where I put it', ask: 'Ask to move', last: 'Move to last heard' }, options)),
     el('h2', {}, 'Audio'), el('div', { class: 'form' },
-      number('Volume %', 'volume', 0, 200, () => { audio.volume.gain.value = prefs.volume / 100; }),
+      number('Volume %', 'volume', 0, 200, () => { if (audio) audio.volume.gain.value = prefs.volume / 100; }),
       check('Full duplex (headset)', 'fullDuplex', options),
       check('Mic echo and noise removal', 'micCleanup', () => flash('Press MENU and reopen the console to apply.')), check('Mute all while talking (simplex)', 'muteAll', options),
       check('High contrast (light)', 'light', theme)),
