@@ -23,6 +23,8 @@ pub struct Config {
     pub always_on_top: bool,
     pub diagnostic_log: bool,
     pub only_active: bool,
+    /// Connect the last zone used as the app opens.
+    pub connect_on_start: bool,
     pub keep_keypad_open: bool,
     pub talk_permit: bool,
     pub talk_deny: bool,
@@ -75,7 +77,38 @@ pub struct Zone {
     pub nodes: Vec<String>,
 }
 
-/// What an F button does.
+/// Which hardware drives the app. One at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Input {
+    Off,
+    Rc28,
+    Controller,
+    Keyboard,
+}
+
+impl Input {
+    pub const ALL: [Input; 4] = [Input::Off, Input::Rc28, Input::Controller, Input::Keyboard];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Input::Off => "None",
+            Input::Rc28 => "Icom RC-28",
+            Input::Controller => "Game controller",
+            Input::Keyboard => "Keyboard shortcut",
+        }
+    }
+}
+
+/// A controller button and what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Binding {
+    pub device: String,
+    pub button: u32,
+    pub action: Action,
+}
+
+/// What an F button or controller button does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -88,10 +121,26 @@ pub enum Action {
     Mute,
     /// Move transmit to the node being received, or last heard.
     SetTransmit,
+    /// The Multi / Single switch.
+    ToggleView,
+    /// Push to talk while held. Controller buttons only.
+    Talk,
 }
 
 impl Action {
-    pub const ALL: [Action; 7] = [
+    pub const CONTROLLER: [Action; 9] = [
+        Action::Talk,
+        Action::ChannelUp,
+        Action::ChannelDown,
+        Action::ZoneUp,
+        Action::ZoneDown,
+        Action::Mute,
+        Action::SetTransmit,
+        Action::ToggleView,
+        Action::None,
+    ];
+
+    pub const ALL: [Action; 8] = [
         Action::None,
         Action::ChannelUp,
         Action::ChannelDown,
@@ -99,6 +148,7 @@ impl Action {
         Action::ZoneDown,
         Action::Mute,
         Action::SetTransmit,
+        Action::ToggleView,
     ];
 
     pub fn name(self) -> &'static str {
@@ -110,6 +160,8 @@ impl Action {
             Action::ZoneDown => "Zone down",
             Action::Mute => "Mute transmit node",
             Action::SetTransmit => "Set TX to received",
+            Action::ToggleView => "Multi / Single view",
+            Action::Talk => "Transmit (hold)",
         }
     }
 }
@@ -127,6 +179,9 @@ pub enum Dial {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hardware {
+    /// `None` in settings from before the choice; see [`Hardware::input`].
+    pub input: Option<Input>,
+    /// Only read for those earlier settings.
     pub rc28: bool,
     /// Keep other programs off the RC-28 where the system allows it.
     pub sole_use: bool,
@@ -139,11 +194,23 @@ pub struct Hardware {
     pub f2_hold: Action,
     /// PTT key combination, such as "control+alt+F12".
     pub hotkey: Option<String>,
+    pub controller: Vec<Binding>,
+}
+
+impl Hardware {
+    pub fn input(&self) -> Input {
+        self.input.unwrap_or(match (self.rc28, &self.hotkey) {
+            (true, _) => Input::Rc28,
+            (false, Some(_)) => Input::Keyboard,
+            (false, None) => Input::Off,
+        })
+    }
 }
 
 impl Default for Hardware {
     fn default() -> Self {
         Hardware {
+            input: None,
             rc28: true,
             sole_use: true,
             dial: Dial::Off,
@@ -153,6 +220,7 @@ impl Default for Hardware {
             f2_press: Action::ChannelUp,
             f2_hold: Action::ZoneDown,
             hotkey: None,
+            controller: Vec::new(),
         }
     }
 }
@@ -218,6 +286,7 @@ impl Default for Config {
             always_on_top: false,
             diagnostic_log: false,
             only_active: false,
+            connect_on_start: true,
             keep_keypad_open: false,
             talk_permit: true,
             talk_deny: true,

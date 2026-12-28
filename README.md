@@ -14,7 +14,8 @@ it holds no usernames or passwords. Then enter your username and password under
 CONFIGURE, Servers, and press Connect all.
 
 **Hardware PTT.** An Icom RC-28 and a keyboard combination (CONFIGURE, Hardware)
-are used only while **Hardware Control** is lit, and it starts off. Releasing it
+are used only while **Hardware Control** is lit (pick one input under
+Configure > Hardware: RC-28, game controller or keyboard shortcut), and it starts off. Releasing it
 leaves both for other programs. On the RC-28, TRANSMIT is
 always push to talk; the dial changes channel or volume; F1 and F2 each take a
 press and a one second hold action. Sole use of the RC-28 is taken on Windows and

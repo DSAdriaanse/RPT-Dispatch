@@ -137,7 +137,8 @@ pub struct Arbiter {
 const STALL: Duration = Duration::from_secs(1);
 
 impl Arbiter {
-    /// Whether to transmit. `inputs` are the RC-28 button and the hotkey.
+    /// Whether to transmit. `inputs` are the RC-28 or controller button, and the
+    /// hotkey.
     pub fn update(&mut self, now: Instant, armed: bool, inputs: [bool; 2]) -> bool {
         let stalled = self.ticked.is_some_and(|t| now.duration_since(t) >= STALL);
         self.ticked = Some(now);

@@ -4,6 +4,7 @@ use asld_client::{Command, Link};
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder};
 
+use crate::config::Input;
 use crate::display::{self, Reading};
 use crate::hardware::Status;
 use crate::theme::{semibold, Condition, Palette};
@@ -224,7 +225,7 @@ fn talk_button(app: &mut App, ui: &mut egui::Ui, rect: Rect, hold: Hold, big: bo
 }
 
 /// The talk button at the bottom keys the transmit node.
-/// Lit while the RC-28 and hotkey are ours. Off, they are left for other programs.
+/// Lit while the hardware is ours. Off, it is left for other programs.
 fn hardware_button(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     let p = app.palette();
     let on = app.engaged();
@@ -234,14 +235,15 @@ fn hardware_button(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     ui.painter().rect(rect, CornerRadius::same(12), fill, Stroke::new(2.0, border), StrokeKind::Inside);
     let color = if on { tint.text } else { p.muted };
     // Sole use was wanted and not had: say so on the button.
-    let shared = app.config.hardware.sole_use && app.devices.status() == Status::Connected { sole: false };
+    let h = &app.config.hardware;
+    let shared = h.input() == Input::Rc28 && h.sole_use && app.devices.status() == Status::Connected { sole: false };
     let lines: &[&str] = if shared { &["HARDWARE", "CONTROL", "(shared)"] } else { &["HARDWARE", "CONTROL"] };
     let top = rect.center().y - (lines.len() as f32 - 1.0) * 8.0;
     for (i, line) in lines.iter().enumerate() {
         let at = egui::pos2(rect.center().x, top + i as f32 * 16.0);
         ui.painter().text(at, Align2::CENTER_CENTER, line, semibold(13.0), color);
     }
-    let hint = if on { "Release the RC-28 and hotkey" } else { "Take the RC-28 and hotkey" };
+    let hint = if on { "Release the hardware" } else { "Take the hardware" };
     if response.on_hover_text(hint).clicked() {
         app.set_engaged(!on);
     }
@@ -251,7 +253,7 @@ fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let (mut rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), Sense::hover());
     // Only where there is hardware to control.
-    if app.config.hardware.rc28 || app.config.hardware.hotkey.is_some() {
+    if app.config.hardware.input() != Input::Off {
         let side = Rect::from_min_size(rect.min, egui::vec2(100.0, rect.height()));
         rect.min.x = side.max.x + ui.spacing().item_spacing.x;
         hardware_button(app, ui, side);

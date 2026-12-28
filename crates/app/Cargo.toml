@@ -19,6 +19,7 @@ global-hotkey = "0.11"
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
@@ -26,4 +27,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+gilrs = "0.11"
 hidapi = { version = "2.6", default-features = false, features = ["macos-shared-device"] }

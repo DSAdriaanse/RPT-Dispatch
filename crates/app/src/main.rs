@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use asld_client::{audio, Command, Config as Login, Engine, Link, Meters, NodeSpec, Options, Resume, Start, Update};
-use config::{node_key, Action, Config};
+use config::{node_key, Action, Binding, Config, Input};
 use eframe::egui;
 use hardware::Devices;
 use theme::{Condition, Palette};
@@ -98,6 +98,8 @@ pub struct App {
     pub devices: Devices,
     /// Waiting for the user to type a new PTT hotkey.
     pub capturing: bool,
+    /// Waiting for a controller button to add.
+    pub learning: bool,
     /// The held button was drawn and still pressed this frame.
     pub hold_seen: bool,
     pub message: String,
@@ -150,6 +152,7 @@ impl App {
                 Devices::start(move || wake.request_repaint())
             },
             capturing: false,
+            learning: false,
             hold_seen: false,
             message: warning.unwrap_or_default(),
             denied: None,
@@ -167,6 +170,10 @@ impl App {
         app.load_passwords();
         app.rebuild();
         app.apply_hardware();
+        // The settings remember the zone, so this is the last one used.
+        if app.config.connect_on_start && !app.cards.is_empty() {
+            app.connect_all(ctx);
+        }
         app
     }
 
@@ -428,7 +435,9 @@ impl App {
     pub fn apply_hardware(&mut self) {
         self.devices.configure(&self.config.hardware);
         let wanted = self.engaged() && !self.capturing;
-        let hotkey = self.config.hardware.hotkey.clone().filter(|_| wanted);
+        let keyboard = self.config.hardware.input() == Input::Keyboard;
+        let hotkey = self.config.hardware.hotkey.clone().filter(|_| wanted && keyboard);
+        self.devices.shared.learning.store(self.learning, Ordering::SeqCst);
         if let Err(why) = self.devices.set_hotkey(hotkey.as_deref()) {
             self.record(why.clone());
             self.message = why;
@@ -451,6 +460,16 @@ impl App {
         while let Ok(event) = self.devices.events.try_recv() {
             match event {
                 hardware::Event::Act(action) => self.act(ctx, action),
+                hardware::Event::Learned(button) => {
+                    self.learning = false;
+                    let list = &mut self.config.hardware.controller;
+                    // A button already listed keeps what it does.
+                    if !list.iter().any(|b| b.device == button.device && b.button == button.button) {
+                        list.push(Binding { device: button.device, button: button.button, action: Action::None });
+                        self.dirty = true;
+                    }
+                    self.apply_hardware();
+                }
                 hardware::Event::Volume(by) => {
                     self.config.volume = (self.config.volume + by).clamp(0.0, 2.0);
                     self.dirty = true;
@@ -467,7 +486,12 @@ impl App {
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         let step = |at: usize, count: usize, up: bool| (at + if up { 1 } else { count - 1 }) % count;
         match action {
-            Action::None => {}
+            // Talk goes straight from the hardware thread to the engine.
+            Action::None | Action::Talk => {}
+            Action::ToggleView => {
+                self.config.only_active = !self.config.only_active;
+                self.apply();
+            }
             Action::ChannelUp | Action::ChannelDown => {
                 let Some(at) = self.cards.iter().position(|c| Some(c.id) == self.selected) else { return };
                 let next = step(at, self.cards.len(), action == Action::ChannelUp);

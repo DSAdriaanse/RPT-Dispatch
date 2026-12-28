@@ -1,12 +1,14 @@
-//! The RC-28 and the keyboard PTT.
+//! The RC-28, game controllers and the keyboard PTT, one at a time.
 //!
 //! One thread reads the controller and drives hardware PTT, sending it straight
 //! to the engine so that it works with the window hidden or minimised. Knob and
 //! F button actions go to the window to be carried out.
 
+pub mod pad;
 mod port;
 pub mod rc28;
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -16,14 +18,16 @@ use asld_client::Command;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
-use crate::config::{Action, Dial, Hardware};
+use crate::config::{Action, Dial, Hardware, Input};
 use rc28::{Arbiter, Buttons, Detent, Leds, Press};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Act(Action),
     /// Change the volume by this much.
     Volume(f32),
+    /// The button pressed while one was being added.
+    Learned(pad::Button),
 }
 
 /// What the controller is doing, for the window.
@@ -45,6 +49,9 @@ pub enum Status {
 pub struct Shared {
     /// Hardware control: the devices are ours, and may transmit.
     pub engaged: AtomicBool,
+    /// Waiting for a controller button to add.
+    pub learning: AtomicBool,
+    controllers: Mutex<Vec<String>>,
     key_down: AtomicBool,
     /// For the lights.
     pub transmitting: AtomicBool,
@@ -109,6 +116,11 @@ impl Devices {
         *self.shared.engine.lock().unwrap() = engine;
     }
 
+    /// The names of the controllers being read.
+    pub fn controllers(&self) -> Vec<String> {
+        self.shared.controllers.lock().unwrap().clone()
+    }
+
     pub fn status(&self) -> Status {
         self.shared.status.lock().unwrap().clone()
     }
@@ -131,6 +143,11 @@ const LOOK_FOR_DEVICE: Duration = Duration::from_secs(2);
 /// Volume per unit of dial movement, on a scale of 0 to 2.
 const VOLUME_STEP: f32 = 0.005;
 
+fn bound(settings: &Hardware, button: &pad::Button) -> Action {
+    let found = settings.controller.iter().find(|b| b.device == button.device && b.button == button.button);
+    found.map_or(Action::None, |b| b.action)
+}
+
 fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
     let mut device: Option<port::Opened> = None;
     let mut looked: Option<Instant> = None;
@@ -139,6 +156,8 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
     let (mut ptt, mut f) = (false, [false; 2]);
     let (mut keyed, mut confirmed) = (false, Instant::now());
     let mut lights = None;
+    let mut pads: Option<pad::Pads> = None;
+    let mut pressed: BTreeSet<pad::Button> = BTreeSet::new();
     let mut buffer = [0; 64];
 
     let emit = |event: Event| {
@@ -157,18 +176,19 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
     while !shared.stop.load(Ordering::SeqCst) {
         let settings = shared.settings.lock().unwrap().clone();
         let engaged = shared.engaged.load(Ordering::SeqCst);
-        if !settings.rc28 || !engaged || sole_wanted != settings.sole_use {
+        let input = settings.input();
+        if input != Input::Rc28 || !engaged || sole_wanted != settings.sole_use {
             sole_wanted = settings.sole_use;
             if let Some(mut open) = device.take() {
                 let _ = open.port.write(&rc28::led_report(Leds::default()));
             }
             (ptt, f, lights, looked) = (false, [false; 2], None, None);
         }
-        if !settings.rc28 {
+        if input == Input::Off || input == Input::Keyboard {
             report(Status::Off);
         } else if !engaged {
             report(Status::Released);
-        } else if device.is_none() && looked.is_none_or(|t| t.elapsed() >= LOOK_FOR_DEVICE) {
+        } else if input == Input::Rc28 && device.is_none() && looked.is_none_or(|t| t.elapsed() >= LOOK_FOR_DEVICE) {
             looked = Some(Instant::now());
             match port::open(settings.sole_use) {
                 Some(Ok(open)) => {
@@ -195,6 +215,42 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
             None => std::thread::sleep(TICK),
         }
 
+        // Controllers are read while in use, or while a button is being added.
+        let learning = input == Input::Controller && shared.learning.load(Ordering::SeqCst);
+        let mut talk = false;
+        if input == Input::Controller && (engaged || learning) {
+            let (names, held) = pads.get_or_insert_default().poll();
+            if engaged {
+                report(if names.is_empty() { Status::Missing } else { Status::Connected { sole: false } });
+            }
+            let mut current = shared.controllers.lock().unwrap();
+            if *current != names {
+                *current = names;
+                drop(current);
+                wake();
+            } else {
+                drop(current);
+            }
+            for button in held.difference(&pressed) {
+                if learning {
+                    if shared.learning.swap(false, Ordering::SeqCst) {
+                        emit(Event::Learned(button.clone()));
+                    }
+                } else {
+                    match bound(&settings, button) {
+                        Action::None | Action::Talk => {}
+                        action => emit(Event::Act(action)),
+                    }
+                }
+            }
+            talk = !learning && held.iter().any(|b| bound(&settings, b) == Action::Talk);
+            pressed = held;
+        } else if pads.take().is_some() {
+            pressed.clear();
+            shared.controllers.lock().unwrap().clear();
+            wake();
+        }
+
         let now = Instant::now();
         let has_hold = [settings.f1_hold != Action::None, settings.f2_hold != Action::None];
         for press in buttons.update(now, f, has_hold) {
@@ -218,7 +274,7 @@ fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
             Dial::Volume | Dial::Off => {}
         }
 
-        let down = arbiter.update(now, engaged, [ptt, shared.key_down.load(Ordering::SeqCst)]);
+        let down = arbiter.update(now, engaged, [ptt || talk, shared.key_down.load(Ordering::SeqCst)]);
         if down != keyed || (down && now.duration_since(confirmed) >= CONFIRM) {
             (keyed, confirmed) = (down, now);
             if let Some(engine) = shared.engine.lock().unwrap().as_ref() {

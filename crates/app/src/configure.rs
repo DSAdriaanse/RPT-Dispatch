@@ -4,8 +4,8 @@
 use asld_client::audio;
 use eframe::egui::{self, RichText};
 
-use crate::config::{node_key, Action, Dial, FollowMode, MdcMode, Node, Server, Zone};
-use crate::hardware::Status;
+use crate::config::{node_key, Action, Dial, FollowMode, Input, MdcMode, Node, Server, Zone};
+use crate::hardware::{pad, Status};
 use crate::theme::{semibold, Condition, Palette};
 use crate::{set_on_top, theme, App};
 use global_hotkey::hotkey::HotKey;
@@ -77,8 +77,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     });
     app.configure = (!close).then_some(tab);
     // Leaving the page abandons a half-set hotkey and restores the old one.
-    if app.capturing && app.configure != Some(Tab::Hardware) {
-        app.capturing = false;
+    if (app.capturing || app.learning) && app.configure != Some(Tab::Hardware) {
+        (app.capturing, app.learning) = (false, false);
         app.apply_hardware();
     }
 }
@@ -489,12 +489,41 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let status = app.devices.status();
     let mut changed = false;
-    note(ui, &p, "The RC-28 and hotkey are used only while HARDWARE CONTROL is lit. Off, other programs may use them.");
+    note(ui, &p, "Hardware is used only while HARDWARE CONTROL is lit. Off, other programs may use it.");
 
+    let mut input = app.config.hardware.input();
+    ui.horizontal(|ui| {
+        ui.label("Input");
+        egui::ComboBox::from_id_salt("input").width(180.0).selected_text(input.name()).show_ui(ui, |ui| {
+            for choice in Input::ALL {
+                ui.selectable_value(&mut input, choice, choice.name());
+            }
+        });
+    });
+    if input != app.config.hardware.input() {
+        app.config.hardware.input = Some(input);
+        (app.capturing, app.learning) = (false, false);
+        changed = true;
+    }
+    match input {
+        Input::Off => {}
+        Input::Rc28 => changed |= rc28(app, ui, status),
+        Input::Controller => changed |= controller(app, ui, status),
+        Input::Keyboard => changed |= keyboard(app, ui),
+    }
+    if changed {
+        app.dirty = true;
+        app.message.clear();
+        app.apply_hardware();
+    }
+}
+
+fn rc28(app: &mut App, ui: &mut egui::Ui, status: Status) -> bool {
+    let p = app.palette();
+    let mut changed = false;
     heading(ui, &p, "Icom RC-28");
     let h = &mut app.config.hardware;
-    changed |= ui.checkbox(&mut h.rc28, "Use an RC-28").changed();
-    changed |= ui.add_enabled(h.rc28, egui::Checkbox::new(&mut h.sole_use, "Keep other programs off it")).changed();
+    changed |= ui.checkbox(&mut h.sole_use, "Keep other programs off it").changed();
     let state = match status {
         Status::Off => "Not in use.".to_string(),
         Status::Released => "Released. Press HARDWARE CONTROL to take it.".to_string(),
@@ -536,6 +565,63 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
         }
     });
 
+    changed
+}
+
+fn controller(app: &mut App, ui: &mut egui::Ui, status: Status) -> bool {
+    let p = app.palette();
+    let mut changed = false;
+    heading(ui, &p, "Game controller");
+    let names = app.devices.controllers();
+    let state = match status {
+        _ if !names.is_empty() => format!("Connected: {}", names.join(", ")),
+        Status::Released => "Released. Press HARDWARE CONTROL to take it.".to_string(),
+        _ => "No controller found.".to_string(),
+    };
+    note(ui, &p, &state);
+
+    let list = &mut app.config.hardware.controller;
+    let mut remove = None;
+    egui::Grid::new("buttons").num_columns(3).spacing([16.0, 8.0]).show(ui, |ui| {
+        for (i, binding) in list.iter_mut().enumerate() {
+            ui.label(format!("{}  ({})", pad::label(binding.button), binding.device));
+            let before = binding.action;
+            let shown = if before == Action::None { "Choose a function" } else { before.name() };
+            egui::ComboBox::from_id_salt(("button", i)).width(170.0).height(360.0).selected_text(shown).show_ui(
+                ui,
+                |ui| {
+                    for choice in Action::CONTROLLER {
+                        ui.selectable_value(&mut binding.action, choice, choice.name());
+                    }
+                },
+            );
+            changed |= binding.action != before;
+            if ui.button("Remove").clicked() {
+                remove = Some(i);
+            }
+            ui.end_row();
+        }
+    });
+    if let Some(i) = remove {
+        list.remove(i);
+        changed = true;
+    }
+    if ui.button(if app.learning { "Cancel" } else { "Add button" }).clicked() {
+        app.learning = !app.learning;
+        changed = true;
+    }
+    if app.learning {
+        note(ui, &p, "Press the button on the controller.");
+    } else if list.is_empty() {
+        note(ui, &p, "Add a button, press it on the controller, then choose what it does.");
+    }
+    changed
+}
+
+fn keyboard(app: &mut App, ui: &mut egui::Ui) -> bool {
+    let p = app.palette();
+    let mut changed = false;
+    let h = &mut app.config.hardware;
     heading(ui, &p, "Keyboard PTT");
     let set = h.hotkey.clone();
     ui.label(set.as_deref().map_or_else(|| "No key set.".to_string(), pretty));
@@ -563,16 +649,12 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
             note(ui, &p, "Linux keeps Ctrl+Alt+F1 to F12 for itself, so choose another combination.");
         }
     }
-    if changed {
-        app.dirty = true;
-        app.message.clear();
-        app.apply_hardware();
-    }
+    changed
 }
 
 fn action(ui: &mut egui::Ui, id: (&str, &str), value: &mut Action) -> bool {
     let before = *value;
-    egui::ComboBox::from_id_salt(id).width(140.0).selected_text(value.name()).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).width(140.0).height(360.0).selected_text(value.name()).show_ui(ui, |ui| {
         for choice in Action::ALL {
             ui.selectable_value(value, choice, choice.name());
         }
@@ -609,7 +691,7 @@ where
     let typing = ui.memory(|m| m.has_focus(id));
     let kept = ui.data(|d| d.get_temp::<String>(id)).filter(|_| typing);
     let mut text = kept.unwrap_or_else(|| value.to_string());
-    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(56.0));
+    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(64.0));
     let typed = text.trim().parse::<u32>().ok();
     let mut new = typed.filter(|n| (min..=max).contains(n));
     if response.lost_focus() {
@@ -629,8 +711,8 @@ where
 
 fn general(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
-    let mut changed = ui.checkbox(&mut app.config.only_active, "Single node view").changed();
-    note(ui, &p, "Only that node is heard, unless scan is on.");
+    let mut changed = ui.checkbox(&mut app.config.connect_on_start, "Connect on startup").changed();
+    note(ui, &p, "Connects every node in the zone last used.");
     if ui.checkbox(&mut app.config.keep_keypad_open, "Leave DTMF keypad open").changed() {
         app.keypad = app.config.keep_keypad_open;
         changed = true;
