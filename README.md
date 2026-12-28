@@ -85,6 +85,10 @@ password is required at once, and the default works only from the local network.
 placed beside the program is loaded on first start. Servers, nodes, zones and
 users can all be edited in the browser.
 
+- **Connections:** the gateway holds one call to each node that has a login,
+  shared by everyone, however many are signed in. The node sees one station;
+  the activity log says who keyed. One person talks on a node at a time, and the
+  others hear them.
 - **HTTPS:** on by default with a self-made certificate, because browsers allow
   the microphone only over HTTPS. Behind a reverse proxy that does HTTPS, use
   `--http`; the proxy must pass WebSockets, keep the `Host` header and send

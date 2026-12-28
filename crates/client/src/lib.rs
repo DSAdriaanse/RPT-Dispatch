@@ -10,6 +10,7 @@ pub mod mdc;
 mod meters;
 mod scan;
 mod tones;
+mod trunk;
 mod tx;
 
 pub use asld_core::Config;
@@ -17,4 +18,5 @@ pub use audio::Remote;
 pub use engine::{Command, Engine, Follow, Link, NodeSpec, Options, Start, Update};
 pub use meters::Meters;
 pub use scan::Resume;
+pub use trunk::{TrunkSpec, Trunks};
 pub use tx::Mdc;

@@ -5,6 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use asld_client::{TrunkSpec, Trunks};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -32,6 +33,8 @@ struct SignIn {
 
 pub struct App {
     pub store: Store,
+    /// One call to each node, shared by every page.
+    pub trunks: Trunks,
     tls: bool,
     sessions: Mutex<HashMap<String, SignIn>>,
     failures: Mutex<HashMap<String, Vec<Instant>>>,
@@ -41,6 +44,21 @@ pub struct App {
 }
 
 type Shared = State<Arc<App>>;
+
+/// How the gateway calls a node. Pages must ask for the same, to share it.
+pub fn trunk_spec(server: &Server, node: &store::Node) -> TrunkSpec {
+    TrunkSpec {
+        host: server.host.clone(),
+        port: server.port,
+        config: asld_core::Config {
+            username: server.user.clone(),
+            secret: server.password.clone(),
+            node: node.number.trim().to_string(),
+            context: None,
+            explicit_key: true,
+        },
+    }
+}
 type Reply = Result<Json<Value>, (StatusCode, String)>;
 
 fn refuse(status: StatusCode, why: &str) -> (StatusCode, String) {
@@ -53,14 +71,26 @@ fn bad(why: String) -> (StatusCode, String) {
 
 impl App {
     pub fn new(store: Store, tls: bool) -> App {
-        App {
+        let app = App {
+            trunks: Trunks::default(),
             store,
             tls,
             sessions: Mutex::default(),
             failures: Mutex::default(),
             live: Mutex::default(),
             revision: Default::default(),
-        }
+        };
+        app.connect_nodes();
+        app
+    }
+
+    /// Hold a call to every node that has a login.
+    pub fn connect_nodes(&self) {
+        let specs = self.store.read(|d| {
+            let ready = d.servers.iter().filter(|s| !s.password.is_empty());
+            ready.flat_map(|s| s.nodes.iter().map(move |n| trunk_spec(s, n))).collect()
+        });
+        self.trunks.keep(specs);
     }
 
     fn token(headers: &HeaderMap) -> Option<String> {
@@ -331,7 +361,13 @@ async fn overview(State(app): Shared, headers: HeaderMap) -> Reply {
                 value
             })
             .collect();
-        json!({ "servers": servers, "zones": d.zones, "users": users, "log": app.store.recent() })
+        let calls: Vec<Value> = app
+            .trunks
+            .status()
+            .into_iter()
+            .map(|(node, up, people)| json!({ "node": node, "up": up, "people": people }))
+            .collect();
+        json!({ "servers": servers, "zones": d.zones, "users": users, "log": app.store.recent(), "calls": calls })
     })))
 }
 
@@ -342,6 +378,7 @@ struct Setup {
 }
 
 fn reload_pages(app: &App) {
+    app.connect_nodes();
     app.revision.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 

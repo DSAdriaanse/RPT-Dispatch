@@ -90,6 +90,22 @@ fn node_password() -> Result<String, String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+/// Ctrl-C, or being told to stop by the system.
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn run(args: Args) -> Result<(), String> {
     let store = store::Store::open(args.data.clone())?;
     if args.reset_admin {
@@ -127,7 +143,15 @@ async fn run(args: Args) -> Result<(), String> {
     let unchanged = store.read(|d| d.users.iter().any(|u| u.must_change && u.name == store::DEFAULT_ADMIN));
     let store_needs: Vec<String> =
         store.read(|d| d.servers.iter().filter(|s| s.password.is_empty()).map(|s| s.host.clone()).collect());
-    let app = web::router(Arc::new(web::App::new(store, !args.http)));
+    let state = Arc::new(web::App::new(store, !args.http));
+    let trunks = state.trunks.clone();
+    tokio::spawn(async move {
+        stopped().await;
+        // Hang up, so the nodes are not left waiting for calls that are gone.
+        trunks.shutdown();
+        std::process::exit(0);
+    });
+    let app = web::router(state);
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
 
     let scheme = if args.http { "http" } else { "https" };
@@ -156,10 +180,7 @@ async fn main() {
     let provider = rustls::crypto::ring::default_provider();
     let _ = provider.install_default();
     let result = match arguments() {
-        Ok(args) => tokio::select! {
-            result = run(args) => result,
-            _ = tokio::signal::ctrl_c() => Ok(()),
-        },
+        Ok(args) => run(args).await,
         Err(text) => Err(text),
     };
     if let Err(why) = result {

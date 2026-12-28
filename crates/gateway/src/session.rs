@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::store::{node_key, Access, Data, User};
-use crate::web::App;
+use crate::web::{trunk_spec, App};
 
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
@@ -100,13 +100,7 @@ fn view(data: &Data, user: &User) -> View {
                 label: label.clone(),
                 host: server.host.clone(),
                 port: server.port,
-                config: asld_core::Config {
-                    username: server.user.clone(),
-                    secret: server.password.clone(),
-                    node: node.number.trim().to_string(),
-                    context: None,
-                    explicit_key: true,
-                },
+                config: trunk_spec(server, node).config,
                 timeout: Duration::from_secs(server.timeout_s),
                 accurate_busy: server.accurate_busy,
                 courtesy_delay: Duration::from_millis(server.courtesy_delay_ms),
@@ -194,7 +188,7 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
     }
     let start =
         Start { mic: None, speaker: None, tone: false, log: None, options: Options::default(), reconnect: true };
-    let (engine, audio) = Engine::start_remote(start);
+    let (engine, audio) = Engine::start_remote(start, app.trunks.clone(), user.name.clone());
     let mut ticker = tokio::time::interval(Duration::from_millis(20));
     let mut ticks = 0u32;
     let mut quiet = true;

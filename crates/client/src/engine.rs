@@ -18,6 +18,7 @@ use crate::log::Log;
 use crate::meters::Meters;
 use crate::scan::{Resume, Scan};
 use crate::tones;
+use crate::trunk::{LineEvent, Member, TrunkSpec, Trunks};
 use crate::tx::{Mdc, Step, Transmission};
 
 /// One node to connect to, with its server's settings applied.
@@ -171,16 +172,22 @@ pub struct Engine {
 impl Engine {
     /// `wake` is called after each update, so a front end can redraw.
     pub fn start(start: Start, wake: impl Fn() + Send + 'static) -> Engine {
-        Engine::spawn(start, None, wake)
+        Engine::spawn(start, None, None, wake)
     }
 
     /// An engine whose microphone and speaker are elsewhere.
-    pub fn start_remote(start: Start) -> (Engine, Remote) {
+    /// Its connections are seats on `trunks`, held in `name`.
+    pub fn start_remote(start: Start, trunks: Trunks, name: String) -> (Engine, Remote) {
         let remote = Remote::default();
-        (Engine::spawn(start, Some(remote.clone()), || {}), remote)
+        (Engine::spawn(start, Some(remote.clone()), Some((trunks, name)), || {}), remote)
     }
 
-    fn spawn(start: Start, remote: Option<Remote>, wake: impl Fn() + Send + 'static) -> Engine {
+    fn spawn(
+        start: Start,
+        remote: Option<Remote>,
+        shared: Option<(Trunks, String)>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Engine {
         let (commands, command_rx) = mpsc::channel();
         let (update_tx, updates) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
@@ -193,7 +200,9 @@ impl Engine {
                 Some(remote) => Audio::remote(remote),
                 None => Audio::open(start.tone, start.mic.as_deref(), start.speaker.as_deref()),
             };
-            Worker::new(start, audio, command_rx, report).run();
+            let mut worker = Worker::new(start, audio, command_rx, report);
+            worker.shared = shared;
+            worker.run();
             let _ = done_tx.send(());
         });
         Engine { commands, updates, done }
@@ -257,9 +266,57 @@ const HARDWARE_HOLD: Duration = Duration::from_millis(500);
 
 type Report = Box<dyn Fn(Update)>;
 
+/// How a node is reached: a call of our own, or a seat on a shared one.
+enum Wire {
+    Own { call: Box<Call>, socket: UdpSocket },
+    Shared(Member),
+}
+
+impl Wire {
+    fn is_up(&self) -> bool {
+        match self {
+            Wire::Own { call, .. } => call.is_up(),
+            Wire::Shared(member) => member.is_up(),
+        }
+    }
+
+    fn set_keyed(&mut self, keyed: bool, now: Instant) {
+        match self {
+            Wire::Own { call, .. } => call.set_keyed(keyed, now),
+            Wire::Shared(member) => member.set_keyed(keyed),
+        }
+    }
+
+    fn send_voice(&mut self, ulaw: &[u8], now: Instant) {
+        match self {
+            Wire::Own { call, .. } => call.send_voice(ulaw, now),
+            Wire::Shared(member) => member.send_voice(ulaw),
+        }
+    }
+
+    fn send_dtmf(&mut self, digit: char, now: Instant) -> Result<(), String> {
+        match self {
+            Wire::Own { call, .. } => {
+                call.send_dtmf(digit, now).then_some(()).ok_or_else(|| format!("\"{digit}\" is not a DTMF digit"))
+            }
+            Wire::Shared(member) => member.send_dtmf(digit).map_err(String::from),
+        }
+    }
+
+    fn hangup(&mut self, now: Instant, log: &mut Log) {
+        // Leaving a shared call is done by dropping the seat.
+        if let Wire::Own { call, socket } = self {
+            call.hangup(now);
+            while let Some(datagram) = call.poll_transmit() {
+                log.sent(&datagram);
+                let _ = socket.send(&datagram);
+            }
+        }
+    }
+}
+
 struct Active {
-    call: Call,
-    socket: UdpSocket,
+    wire: Wire,
     answered: bool,
     next_digit: Instant,
 }
@@ -268,6 +325,17 @@ enum State {
     Active(Box<Active>),
     Waiting(Instant),
     Ended,
+}
+
+impl Node {
+    /// Someone else on the gateway who has this node's floor.
+    fn other_talker(&self) -> Option<String> {
+        let State::Active(active) = &self.state else { return None };
+        match &active.wire {
+            Wire::Shared(member) => member.other_talker(),
+            Wire::Own { .. } => None,
+        }
+    }
 }
 
 struct Node {
@@ -306,6 +374,8 @@ struct Worker {
     scan: Scan,
     scanning: Option<u32>,
     next_call: u16,
+    /// Shared calls and our name on them, on the gateway.
+    shared: Option<(Trunks, String)>,
 }
 
 impl Worker {
@@ -338,6 +408,7 @@ impl Worker {
             scan: Scan::default(),
             scanning: None,
             next_call: (std::process::id() % 0x3FFE) as u16 + 1,
+            shared: None,
         }
     }
 
@@ -455,17 +526,29 @@ impl Worker {
             let refusal = match self.selected.and_then(|id| self.nodes.get(&id)) {
                 None if self.selected.is_none() => Some("No transmit node".to_string()),
                 None => Some("Not connected".to_string()),
-                Some(n) if !matches!(&n.state, State::Active(a) if a.call.is_up()) => {
+                Some(n) if !matches!(&n.state, State::Active(a) if a.wire.is_up()) => {
                     Some(format!("{} is not connected", n.spec.label))
                 }
                 Some(n) if n.spec.listen_only => Some(format!("{} is listen only", n.spec.label)),
+                // Named before the node being busy, which it is while they talk.
+                Some(n) if n.other_talker().is_some() => {
+                    n.other_talker().map(|who| format!("{} is in use by {who}", n.spec.label))
+                }
                 // Our own transmission can leave the node busy for a moment.
                 Some(n) if n.busy && n.spec.busy_lockout && self.sending.is_none() => {
                     Some(format!("{} is busy", n.spec.label))
                 }
                 Some(n) => {
                     self.gate.set_timeout(n.spec.timeout);
-                    None
+                    match &n.state {
+                        State::Active(a) => match &a.wire {
+                            Wire::Shared(member) => {
+                                member.claim().err().map(|who| format!("{} is in use by {who}", n.spec.label))
+                            }
+                            Wire::Own { .. } => None,
+                        },
+                        _ => None,
+                    }
                 }
             };
             if let Some(why) = refusal {
@@ -485,11 +568,25 @@ impl Worker {
         self.denied = false;
         self.audio.set_deny(false);
         self.gate.release();
+        // A floor claimed for a press that never keyed.
+        if self.sending.is_none() {
+            self.unclaim();
+        }
     }
 
-    fn call_of(node: &mut Node) -> Option<&mut Call> {
+    fn unclaim(&self) {
+        for node in self.nodes.values() {
+            if let State::Active(a) = &node.state {
+                if let Wire::Shared(member) = &a.wire {
+                    member.unclaim();
+                }
+            }
+        }
+    }
+
+    fn wire_of(node: &mut Node) -> Option<&mut Wire> {
         match &mut node.state {
-            State::Active(a) => Some(&mut a.call),
+            State::Active(a) => Some(&mut a.wire),
             _ => None,
         }
     }
@@ -497,7 +594,14 @@ impl Worker {
     /// Drive the one transmission from the gate.
     fn transmit(&mut self, now: Instant) {
         let up =
-            self.selected.and_then(|id| self.nodes.get_mut(&id)).and_then(Self::call_of).is_some_and(|c| c.is_up());
+            self.selected.and_then(|id| self.nodes.get_mut(&id)).and_then(Self::wire_of).is_some_and(|c| c.is_up());
+        if let Some(s) = &self.sending {
+            if let Some(State::Active(a)) = self.nodes.get(&s.node).map(|n| &n.state) {
+                if let Wire::Shared(member) = &a.wire {
+                    member.alive();
+                }
+            }
+        }
         let gate = self.gate.poll(now, up);
         if gate.timed_out {
             self.log.note("** time-out");
@@ -506,7 +610,7 @@ impl Worker {
 
         // The node being sent to may have gone.
         let lost = self.sending.as_ref().is_some_and(|s| {
-            !self.nodes.get(&s.node).is_some_and(|n| matches!(&n.state, State::Active(a) if a.call.is_up()))
+            !self.nodes.get(&s.node).is_some_and(|n| matches!(&n.state, State::Active(a) if a.wire.is_up()))
         });
         if lost {
             self.sending = None;
@@ -518,7 +622,7 @@ impl Worker {
                 let Some(node) = self.selected.and_then(|id| self.nodes.get_mut(&id)) else { return };
                 let (id, mdc) = (node.spec.id, node.spec.mdc);
                 node.courtesy_at = None;
-                let Some(call) = Self::call_of(node) else { return };
+                let Some(call) = Self::wire_of(node) else { return };
                 call.set_keyed(true, now);
                 self.log.note(&format!("** PTT on, node id {id}"));
                 self.audio.discard_mic();
@@ -558,7 +662,7 @@ impl Worker {
             if let Some(frame) = frame {
                 node.spec.meters.mic(&frame);
                 let encoded: Vec<u8> = frame.iter().map(|&v| ulaw::encode(v)).collect();
-                if let Some(call) = Self::call_of(node) {
+                if let Some(call) = Self::wire_of(node) {
                     call.send_voice(&encoded, now);
                 }
             }
@@ -567,11 +671,12 @@ impl Worker {
 
     fn unkey(&mut self, now: Instant) {
         if let Some(s) = self.sending.take() {
-            if let Some(call) = self.nodes.get_mut(&s.node).and_then(Self::call_of) {
+            if let Some(call) = self.nodes.get_mut(&s.node).and_then(Self::wire_of) {
                 call.set_keyed(false, now);
             }
             self.log.note("** PTT off");
             (self.report)(Update::Transmit(None));
+            self.unclaim();
         }
     }
 
@@ -581,7 +686,7 @@ impl Worker {
             let group = || {
                 self.nodes
                     .values()
-                    .filter(|n| matches!(&n.state, State::Active(a) if a.call.is_up()))
+                    .filter(|n| matches!(&n.state, State::Active(a) if a.wire.is_up()))
                     .filter(|n| n.spec.scan && !n.spec.muted)
             };
             let eligible: Vec<u32> = group().map(|n| n.spec.id).collect();
@@ -637,7 +742,12 @@ impl Worker {
         }
     }
 
-    fn open(spec: &NodeSpec, call_number: u16, now: Instant) -> Result<Active, String> {
+    fn open(&self, spec: &NodeSpec, call_number: u16, now: Instant) -> Result<Active, String> {
+        if let Some((trunks, name)) = &self.shared {
+            let spec = TrunkSpec { host: spec.host.clone(), port: spec.port, config: spec.config.clone() };
+            let member = trunks.join(spec, name);
+            return Ok(Active { wire: Wire::Shared(member), answered: false, next_digit: now });
+        }
         let server = (spec.host.as_str(), spec.port)
             .to_socket_addrs()
             .map_err(|e| format!("cannot find the server: {e}"))?
@@ -647,8 +757,8 @@ impl Worker {
             .and_then(|s| s.connect(server).map(|_| s))
             .and_then(|s| s.set_nonblocking(true).map(|_| s))
             .map_err(|e| format!("network error: {e}"))?;
-        let call = Call::new(spec.config.clone(), call_number, now);
-        Ok(Active { call, socket, answered: false, next_digit: now })
+        let call = Box::new(Call::new(spec.config.clone(), call_number, now));
+        Ok(Active { wire: Wire::Own { call, socket }, answered: false, next_digit: now })
     }
 
     /// Move one node's connection forward.
@@ -662,7 +772,7 @@ impl Worker {
                     && other.spec.port == node.spec.port
                     && matches!(&other.state, State::Active(a) if !a.answered)
             });
-            if now >= until && !queued {
+            if now >= until && (!queued || self.shared.is_some()) {
                 self.next_call = self.next_call % 0x7FFE + 1;
                 (self.report)(Update::Node(id, Link::Connecting));
                 self.log.note(&format!(
@@ -673,7 +783,7 @@ impl Worker {
                     node.spec.port
                 ));
                 node.spec.meters.reset_link();
-                match Self::open(&node.spec, self.next_call, now) {
+                match self.open(&node.spec, self.next_call, now) {
                     Ok(active) => node.state = State::Active(Box::new(active)),
                     Err(e) => {
                         (self.report)(Update::Notice(e));
@@ -684,33 +794,57 @@ impl Worker {
         }
         let mut finished = None;
         self.log.set_tag(&format!("[{}]", node.spec.config.node));
+        let mut lost = None;
         if let State::Active(a) = &mut node.state {
-            let mut buf = [0u8; 2048];
-            // Bounded, so one busy node cannot starve the others.
-            for _ in 0..50 {
-                match a.socket.recv(&mut buf) {
-                    Ok(n) => {
-                        node.spec.meters.heard();
-                        self.log.received(&buf[..n]);
-                        a.call.handle_datagram(&buf[..n], now);
+            let mut events = Vec::new();
+            if let Wire::Own { call, socket } = &mut a.wire {
+                let mut buf = [0u8; 2048];
+                // Bounded, so one busy node cannot starve the others.
+                for _ in 0..50 {
+                    match socket.recv(&mut buf) {
+                        Ok(n) => {
+                            node.spec.meters.heard();
+                            self.log.received(&buf[..n]);
+                            call.handle_datagram(&buf[..n], now);
+                        }
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                        // An unreachable port or network; let the call time out.
+                        Err(_) => break,
                     }
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                    // An unreachable port or network; let the call time out.
-                    Err(_) => break,
                 }
             }
             // Space the digits out so the node hears each one.
-            if a.call.is_up() && now >= a.next_digit {
+            if a.wire.is_up() && now >= a.next_digit {
                 if let Some(d) = node.digits.pop_front() {
                     a.next_digit = now + Duration::from_millis(150);
-                    if !a.call.send_dtmf(d, now) {
-                        (self.report)(Update::Notice(format!("\"{d}\" is not a DTMF digit")));
+                    if let Err(why) = a.wire.send_dtmf(d, now) {
+                        node.digits.clear();
+                        (self.report)(Update::Notice(why));
                     }
                 }
             }
-            a.call.tick(now);
+            match &mut a.wire {
+                Wire::Own { call, .. } => {
+                    call.tick(now);
+                    while let Some(event) = call.poll_event() {
+                        events.push(LineEvent::Call(event));
+                    }
+                }
+                Wire::Shared(member) => {
+                    while let Some(event) = member.poll_event() {
+                        events.push(event);
+                    }
+                }
+            }
             let mut newly_busy = false;
-            while let Some(event) = a.call.poll_event() {
+            for event in events {
+                let event = match event {
+                    LineEvent::Call(event) => event,
+                    LineEvent::Down(why, after) => {
+                        lost = Some((why, after));
+                        continue;
+                    }
+                };
                 match event {
                     Event::Answered => {
                         a.answered = true;
@@ -743,10 +877,12 @@ impl Worker {
                     }
                 }
             }
-            while let Some(datagram) = a.call.poll_transmit() {
-                self.log.sent(&datagram);
-                // Send errors are transient on UDP; retransmission covers them.
-                let _ = a.socket.send(&datagram);
+            if let Wire::Own { call, socket } = &mut a.wire {
+                while let Some(datagram) = call.poll_transmit() {
+                    self.log.sent(&datagram);
+                    // Send errors are transient on UDP; retransmission covers them.
+                    let _ = socket.send(&datagram);
+                }
             }
             if newly_busy && !self.start.options.scan {
                 // Keep the node in the map while deciding.
@@ -756,10 +892,26 @@ impl Worker {
                 node = n;
             }
         }
+        if let Some((why, after)) = lost {
+            self.dropped(&mut node, &why, after);
+        }
         if let Some((why, answered)) = finished {
             self.ended(&mut node, why, answered, now);
         }
         self.nodes.insert(id, node);
+    }
+
+    /// A shared call dropped. The seat stays for when it is made again.
+    fn dropped(&mut self, node: &mut Node, why: &str, after: u64) {
+        let id = node.spec.id;
+        if node.busy {
+            node.busy = false;
+            (self.report)(Update::Busy(id, false));
+        }
+        node.courtesy_at = None;
+        node.digits.clear();
+        self.log.note(&format!("Call to node {} ended: {why}", node.spec.config.node));
+        (self.report)(Update::Node(id, Link::Reconnecting(after)));
     }
 
     fn ended(&mut self, node: &mut Node, why: String, answered: bool, now: Instant) {
@@ -800,11 +952,7 @@ impl Worker {
         }
         if let Some(mut node) = self.nodes.remove(&id) {
             if let State::Active(a) = &mut node.state {
-                a.call.hangup(now);
-                while let Some(datagram) = a.call.poll_transmit() {
-                    self.log.sent(&datagram);
-                    let _ = a.socket.send(&datagram);
-                }
+                a.wire.hangup(now, &mut self.log);
             }
             self.audio.remove(id);
             if node.busy {

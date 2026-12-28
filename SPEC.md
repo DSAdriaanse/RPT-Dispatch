@@ -228,6 +228,10 @@ A separate program, `asld-gateway`; the desktop app keeps connecting directly.
 - Each signed-in page runs the same engine as the app, with the browser as its
   microphone and speaker, so the transmit gate, time-out and busy lockout apply.
 - One login per node server, held by the gateway. Users never see it.
+- One call per node, held while the gateway runs and shared by all users. The
+  node sees one caller. The gateway gives the floor to one user at a time,
+  passes their audio to the others, and keeps one user's DTMF from being mixed
+  with another's.
 - Per user: listen or talk for each node, DTMF permission, disable.
 - PTT must be confirmed continuously; a lost page or network unkeys.
 - Audio is G.711 over the page's WebSocket (TCP), not WebRTC.

@@ -135,5 +135,11 @@ function importing(data, attempt) {
 }
 
 function log(data) {
-  return el('div', { class: 'card scroll' }, el('pre', {}, [...data.log].reverse().join('\n') || 'Nothing yet.'));
+  const up = data.calls.filter((c) => c.up).length;
+  return el('div', {},
+    el('p', { class: 'muted' }, `Node connections held by the gateway: ${up} of ${data.calls.length} up.`),
+    el('div', { class: 'card scroll' }, el('table', {}, data.calls.map((c) => el('tr', {},
+      el('td', {}, c.node), el('td', { class: 'muted' }, c.up ? 'connected' : 'not connected'),
+      el('td', { class: 'muted' }, `${c.people} listening`))))),
+    el('div', { class: 'card scroll' }, el('pre', {}, [...data.log].reverse().join('\n') || 'Nothing yet.')));
 }
