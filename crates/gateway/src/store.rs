@@ -19,6 +19,8 @@ pub struct Data {
     pub servers: Vec<Server>,
     pub zones: Vec<Zone>,
     pub users: Vec<User>,
+    /// The name shown on the web pages; blank for the program's own.
+    pub brand: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,11 +63,13 @@ pub struct Node {
     pub name: String,
     /// In the scan group.
     pub scan: bool,
+    /// Disconnected by an administrator: the gateway does not call it.
+    pub off: bool,
 }
 
 impl Default for Node {
     fn default() -> Self {
-        Node { number: String::new(), name: String::new(), scan: true }
+        Node { number: String::new(), name: String::new(), scan: true, off: false }
     }
 }
 
@@ -205,6 +209,17 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 const LOG_LINES: usize = 500;
 
+/// The picture types accepted as a logo, told from how the file starts. SVG is
+/// left out, as it can carry script.
+fn image_kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
 pub struct Store {
     folder: PathBuf,
     data: Mutex<Data>,
@@ -254,6 +269,29 @@ impl Store {
         Ok(result)
     }
 
+    fn logo_path(&self) -> PathBuf {
+        self.folder.join("logo")
+    }
+
+    /// The uploaded logo and its kind.
+    pub fn logo(&self) -> Option<(&'static str, Vec<u8>)> {
+        let bytes = std::fs::read(self.logo_path()).ok()?;
+        Some((image_kind(&bytes)?, bytes))
+    }
+
+    /// Keep a new logo, or with `None` go back to having none.
+    pub fn set_logo(&self, bytes: Option<&[u8]>) -> Result<(), String> {
+        let done = match bytes {
+            Some(bytes) if image_kind(bytes).is_none() => return Err("The logo must be a PNG, JPEG or WebP".into()),
+            Some(bytes) => write_private(&self.logo_path(), bytes),
+            None => match std::fs::remove_file(self.logo_path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        done.map_err(|e| format!("Not saved: {e}"))
+    }
+
     /// Add to the record of who did what.
     pub fn log(&self, who: &str, what: &str) {
         let line = format!("{}  {who}  {what}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
@@ -279,7 +317,7 @@ mod tests {
     use super::*;
 
     fn server() -> Server {
-        let node = |n: &str| Node { number: n.into(), name: n.into(), scan: true };
+        let node = |n: &str| Node { number: n.into(), name: n.into(), scan: true, off: false };
         Server { host: "Node.Example".into(), nodes: vec![node("401"), node("402")], ..Server::default() }
     }
 

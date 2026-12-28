@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use asld_client::{TrunkSpec, Trunks};
+use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -21,6 +22,7 @@ use crate::store::{self, Data, Server, Store, User, Zone};
 const SESSION_LIFE: Duration = Duration::from_secs(12 * 3600);
 const WINDOW: Duration = Duration::from_secs(300);
 const TRIES: usize = 8;
+const LARGEST_LOGO: usize = 1024 * 1024;
 /// Open pages per user.
 const MAX_LIVE: usize = 4;
 
@@ -84,13 +86,17 @@ impl App {
         app
     }
 
-    /// Hold a call to every node that has a login.
+    /// Hold a call to every node that has a login and has not been
+    /// disconnected.
     pub fn connect_nodes(&self) {
-        let specs = self.store.read(|d| {
-            let ready = d.servers.iter().filter(|s| !s.password.is_empty());
-            ready.flat_map(|s| s.nodes.iter().map(move |n| trunk_spec(s, n))).collect()
+        let (keep, off) = self.store.read(|d| {
+            let all = || d.servers.iter().flat_map(|s| s.nodes.iter().map(move |n| (s, n)));
+            let keep = all().filter(|(s, n)| !n.off && !s.password.is_empty()).map(|(s, n)| trunk_spec(s, n));
+            let off = all().filter(|(_, n)| n.off).map(|(s, n)| trunk_spec(s, n));
+            (keep.collect(), off.collect())
         });
-        self.trunks.keep(specs);
+        self.trunks.hold(off);
+        self.trunks.keep(keep);
     }
 
     fn token(headers: &HeaderMap) -> Option<String> {
@@ -210,6 +216,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/admin/import", post(import))
         .route("/api/admin/user", put(save_user))
         .route("/api/admin/user/{name}", delete(delete_user))
+        .route("/api/brand", get(brand))
+        .route("/logo", get(logo))
+        .route("/api/admin/brand", put(set_brand))
+        .route("/api/admin/logo", put(set_logo).delete(remove_logo).layer(DefaultBodyLimit::max(LARGEST_LOGO)))
         .route("/ws", get(socket))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .layer(middleware::from_fn(guard))
@@ -279,7 +289,10 @@ async fn login(
 
 async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
     if let Some(token) = App::token(&headers) {
-        app.sessions.lock().unwrap().remove(&token);
+        let ended = app.sessions.lock().unwrap().remove(&token);
+        if let Some(signed) = ended {
+            app.store.log(&signed.user, "signed out");
+        }
     }
     (cookie(&app, &headers, ""), Json(json!({}))).into_response()
 }
@@ -367,7 +380,8 @@ async fn overview(State(app): Shared, headers: HeaderMap) -> Reply {
             .into_iter()
             .map(|(node, up, people)| json!({ "node": node, "up": up, "people": people }))
             .collect();
-        json!({ "servers": servers, "zones": d.zones, "users": users, "log": app.store.recent(), "calls": calls })
+        json!({ "servers": servers, "zones": d.zones, "users": users, "log": app.store.recent(), "calls": calls,
+            "brand": d.brand })
     })))
 }
 
@@ -494,6 +508,50 @@ async fn delete_user(State(app): Shared, headers: HeaderMap, Path(name): Path<St
         })
         .map_err(bad)?;
     app.store.log(&admin.name, &format!("removed user {name}"));
+    Ok(Json(json!({})))
+}
+
+/// The name and logo, which the sign-in page needs before anyone is known.
+async fn brand(State(app): Shared) -> Json<Value> {
+    Json(json!({ "name": app.store.read(|d| d.brand.clone()), "logo": app.store.logo().is_some() }))
+}
+
+async fn logo(State(app): Shared) -> Response {
+    match app.store.logo() {
+        Some((kind, bytes)) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Brand {
+    name: String,
+}
+
+async fn set_brand(State(app): Shared, headers: HeaderMap, Json(given): Json<Brand>) -> Reply {
+    let admin = app.admin(&headers)?;
+    let name: String = given.name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+    app.store
+        .change(|d| {
+            d.brand = name;
+            Ok(())
+        })
+        .map_err(bad)?;
+    app.store.log(&admin.name, "changed the name");
+    Ok(Json(json!({})))
+}
+
+async fn set_logo(State(app): Shared, headers: HeaderMap, body: Bytes) -> Reply {
+    let admin = app.admin(&headers)?;
+    app.store.set_logo(Some(&body)).map_err(bad)?;
+    app.store.log(&admin.name, "changed the logo");
+    Ok(Json(json!({})))
+}
+
+async fn remove_logo(State(app): Shared, headers: HeaderMap) -> Reply {
+    let admin = app.admin(&headers)?;
+    app.store.set_logo(None).map_err(bad)?;
+    app.store.log(&admin.name, "removed the logo");
     Ok(Json(json!({})))
 }
 

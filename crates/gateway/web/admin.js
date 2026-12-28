@@ -9,8 +9,8 @@ export async function adminPage(root, back, tab = 'users', note = '') {
   const attempt = async (run, next, done) => {
     try { await run(); show(next, done); } catch (x) { message.textContent = x.message; message.className = 'error'; }
   };
-  const tabs = { users: 'Users', servers: 'Nodes', zones: 'Zones', import: 'Import', log: 'Activity' };
-  const body = { users, servers, zones, import: importing, log }[tab](data, attempt, show);
+  const tabs = { users: 'Users', servers: 'Nodes', zones: 'Zones', branding: 'Branding', import: 'Import', log: 'Activity' };
+  const body = { users, servers, zones, branding, import: importing, log }[tab](data, attempt, show);
   root.replaceChildren(
     el('header', {}, el('div', { class: 'row' }, el('h1', { class: 'grow' }, 'Administration'), el('button', { onclick: back }, 'Done'))),
     el('main', { class: 'wide' },
@@ -137,6 +137,29 @@ function zones(data, attempt) {
     el('button', { class: 'on', onclick: () => saveSetup(data, attempt, 'zones') }, 'Save')));
 }
 
+function branding(data, attempt) {
+  const name = input(data.brand, { maxlength: '40', placeholder: 'ASL Dispatch' });
+  const upload = async (file) => {
+    const response = await fetch('/api/admin/logo', { method: 'PUT', body: file });
+    if (!response.ok) throw new Error(response.status === 413 ? 'The logo must be under 1 MB.' : await response.text());
+  };
+  const picture = el('img', { class: 'logo', src: `/logo?${Date.now()}`, alt: 'No logo' });
+  return el('div', { class: 'card' },
+    el('h2', {}, 'Name'),
+    el('div', { class: 'row' }, name, el('button', {
+      class: 'on', onclick: () => attempt(() => api('PUT', '/api/admin/brand', { name: name.value }), 'branding', 'Saved.'),
+    }, 'Save name')),
+    el('h2', {}, 'Logo'),
+    el('p', { class: 'muted' }, 'PNG, JPEG or WebP, up to 1 MB. A square or wide picture with a clear background looks best.'),
+    picture,
+    el('div', { class: 'row' },
+      el('input', {
+        type: 'file', accept: 'image/png,image/jpeg,image/webp',
+        onchange: (e) => attempt(() => upload(e.target.files[0]), 'branding', 'Logo saved.'),
+      }),
+      el('button', { onclick: () => attempt(() => api('DELETE', '/api/admin/logo'), 'branding', 'Logo removed.') }, 'Remove logo')));
+}
+
 function importing(data, attempt) {
   const text = el('textarea', { rows: '12', class: 'wide-text', placeholder: 'Or paste the file here' });
   const file = el('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => { text.value = await e.target.files[0].text(); } });
@@ -149,9 +172,10 @@ function importing(data, attempt) {
 function log(data) {
   const up = data.calls.filter((c) => c.up).length;
   return el('div', {},
-    el('p', { class: 'muted' }, `Node connections held by the gateway: ${up} of ${data.calls.length} up.`),
+    el('p', { class: 'muted' }, 'Newest first. The whole record is in activity.log in the gateway’s settings folder.'),
+    el('div', { class: 'card scroll log' }, el('pre', {}, [...data.log].reverse().join('\n') || 'Nothing yet.')),
+    el('h2', {}, `Node connections: ${up} of ${data.calls.length} up`),
     el('div', { class: 'card scroll' }, el('table', {}, data.calls.map((c) => el('tr', {},
       el('td', {}, c.node), el('td', { class: 'muted' }, c.up ? 'connected' : 'not connected'),
-      el('td', { class: 'muted' }, `${c.people} listening`))))),
-    el('div', { class: 'card scroll' }, el('pre', {}, [...data.log].reverse().join('\n') || 'Nothing yet.')));
+      el('td', { class: 'muted' }, `${c.people} listening`))))));
 }

@@ -32,6 +32,22 @@ class Capture extends AudioWorkletProcessor {
   }
 }
 
+// The same windowed-sinc low-pass as the desktop app. Drawing straight lines
+// between 8 kHz samples leaves images above 4 kHz, which sound harsh.
+const TAPS = 32;
+const CUTOFF = 0.45; // just under half of 8 kHz, as a fraction of it
+const PHASES = 256;
+const FILTER = Array.from({ length: PHASES }, (_, p) => {
+  const taps = Float32Array.from({ length: TAPS }, (__, i) => {
+    const x = i - (TAPS / 2 - 1) - p / PHASES;
+    const t = 2 * Math.PI * CUTOFF * x;
+    const sinc = Math.abs(x) < 1e-9 ? 1 : Math.sin(t) / t;
+    return sinc * (0.54 + 0.46 * Math.cos((2 * Math.PI * x) / TAPS));
+  });
+  const weight = taps.reduce((a, b) => a + b, 0);
+  return taps.map((v) => v / weight);
+});
+
 class Playback extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -39,9 +55,8 @@ class Playback extends AudioWorkletProcessor {
     this.at = 0;
     this.playing = false;
     this.waited = 0;
-    this.last = 0;
-    this.next = 0;
-    this.phase = 1;
+    this.history = new Float32Array(TAPS);
+    this.acc = 0;
     this.port.onmessage = (e) => {
       for (const s of e.data) this.queue.push(s / 32768);
       // No more than half a second behind.
@@ -74,15 +89,16 @@ class Playback extends AudioWorkletProcessor {
 
   process(_, outputs) {
     const channels = outputs[0];
-    const step = 8000 / sampleRate;
     for (let i = 0; i < channels[0].length; i++) {
-      this.phase += step;
-      if (this.phase >= 1) {
-        this.phase -= 1;
-        this.last = this.next;
-        this.next = this.pull();
+      this.acc += 8000;
+      while (this.acc >= sampleRate) {
+        this.acc -= sampleRate;
+        this.history.copyWithin(0, 1);
+        this.history[TAPS - 1] = this.pull();
       }
-      const v = this.last + (this.next - this.last) * this.phase;
+      const taps = FILTER[Math.floor((this.acc / sampleRate) * PHASES)];
+      let v = 0;
+      for (let k = 0; k < TAPS; k++) v += this.history[k] * taps[k];
       for (const c of channels) c[i] = v;
     }
     return true;

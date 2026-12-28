@@ -235,5 +235,9 @@ A separate program, `asld-gateway`; the desktop app keeps connecting directly.
 - Per user: listen or talk for each node, DTMF permission, disable.
 - PTT must be confirmed continuously; a lost page or network unkeys.
 - Audio is G.711 over the page's WebSocket (TCP), not WebRTC.
-- Activity log records sign-ins, connections, key-ups and DTMF.
+- Activity log records sign-ins and sign-outs, consoles opened and closed,
+  transmissions with their length, DTMF and administrator actions.
+- Administrators only disconnect or reconnect a node, for everyone; it stays
+  down until reconnected. Users join their nodes automatically.
+- Name and logo are set by an administrator.
 - Later: sign-in from the desktop app, MDC1200, two-factor sign-in.

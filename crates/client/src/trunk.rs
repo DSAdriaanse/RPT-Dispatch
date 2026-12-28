@@ -4,7 +4,7 @@
 //! take turns talking. It will not send a talker's audio back down the same
 //! call, so the other members are given it here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::net::{ToSocketAddrs, UdpSocket};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -155,6 +155,8 @@ fn dial(spec: &TrunkSpec, number: u16, now: Instant) -> Result<Active, String> {
 #[derive(Default)]
 struct State {
     trunks: BTreeMap<Key, Trunk>,
+    /// Nodes not to be called, whoever is waiting.
+    held: BTreeSet<Key>,
     next_seat: u64,
     next_call: u16,
 }
@@ -176,9 +178,9 @@ impl State {
             }
             wanted
         });
-        for trunk in self.trunks.values_mut() {
+        for (key, trunk) in self.trunks.iter_mut() {
             let place = (trunk.spec.host.clone(), trunk.spec.port);
-            if trunk.call.is_none() && now >= trunk.retry_at && !waiting.contains(&place) {
+            if trunk.call.is_none() && now >= trunk.retry_at && !waiting.contains(&place) && !self.held.contains(key) {
                 self.next_call = self.next_call % 0x7FFE + 1;
                 match dial(&trunk.spec, self.next_call, now) {
                     Ok(active) => {
@@ -264,6 +266,22 @@ impl Trunks {
         state.trunks.values_mut().for_each(|t| t.kept = false);
         for spec in specs {
             state.trunks.entry(spec.key()).or_insert_with(|| Trunk::new(spec, now)).kept = true;
+        }
+    }
+
+    /// Hang up these nodes and do not call them until they are left out.
+    pub fn hold(&self, specs: Vec<TrunkSpec>) {
+        let now = Instant::now();
+        let mut state = self.0.lock().unwrap();
+        state.held = specs.iter().map(TrunkSpec::key).collect();
+        let held = state.held.clone();
+        for (_, trunk) in state.trunks.iter_mut().filter(|(key, _)| held.contains(key)) {
+            if trunk.call.is_some() {
+                trunk.hangup(now);
+                trunk.talker = None;
+                trunk.tell(&LineEvent::Down("disconnected by an administrator".into(), 0), None);
+            }
+            (trunk.retry_at, trunk.delay) = (now, 2);
         }
     }
 
@@ -425,6 +443,9 @@ mod tests {
         assert_eq!(a.other_talker(), None);
         a.unclaim();
         assert_eq!(b.claim(), Ok(()));
+        // A held node is not called.
+        trunks.hold(vec![spec()]);
+        assert_eq!(trunks.status(), [("401".to_string(), false, 2)]);
         // Leaving gives up the floor.
         drop(b);
         assert_eq!(a.claim(), Ok(()));

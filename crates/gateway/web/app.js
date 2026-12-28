@@ -39,7 +39,7 @@ const FUNCTIONS = {
 // What this browser remembers.
 const prefs = stored('asld', {
   scan: false, solo: false, scanMode: 'carrier', dwell: 3, stay: 5, fullDuplex: false, muteAll: true,
-  follow: 'manual', volume: 100, light: false, connectOnStart: true, zone: 0, input: 'off', pad: [],
+  follow: 'manual', volume: 100, light: false, zone: 0, input: 'off', pad: [],
   dial: 'off', travel: 25, f1: 'channelDown', f1Hold: 'zoneUp', f2: 'channelUp', f2Hold: 'zoneDown', nodes: {},
 });
 const save = () => { try { localStorage.setItem('asld', JSON.stringify(prefs)); } catch { /* private window */ } };
@@ -47,6 +47,15 @@ const theme = () => document.documentElement.classList.toggle('light', prefs.lig
 theme();
 
 let me = null;
+let brand = { name: 'ASL Dispatch', logo: false };
+
+export async function loadBrand() {
+  const given = await api('GET', '/api/brand').catch(() => ({ name: '', logo: false }));
+  brand = { name: given.name || 'ASL Dispatch', logo: given.logo };
+  document.title = brand.name;
+  if (brand.logo) document.head.append(el('link', { rel: 'icon', href: '/logo' }));
+}
+const logo = (kind) => (brand.logo ? el('img', { class: kind, src: '/logo', alt: '' }) : null);
 
 // ---- sign in ----
 function loginPage(message = '') {
@@ -63,7 +72,7 @@ function loginPage(message = '') {
         else start();
       } catch (x) { error.textContent = x.message; }
     },
-  }, el('h1', {}, 'ASL Dispatch'), name, password, el('button', { class: 'on' }, 'Sign in'), error));
+  }, logo('logo'), el('h1', {}, brand.name), name, password, el('button', { class: 'on' }, 'Sign in'), error));
   name.focus();
 }
 
@@ -90,9 +99,9 @@ function passwordPage(old, back) {
 // A click is needed before a browser will play or record anything.
 function start() {
   root.replaceChildren(el('div', { class: 'center' },
-    el('h1', {}, 'ASL Dispatch'), el('p', { class: 'muted' }, `Signed in as ${me.name}.`),
+    logo('logo'), el('h1', {}, brand.name), el('p', { class: 'muted' }, `Signed in as ${me.name}.`),
     el('button', { class: 'on', onclick: () => console_() }, 'Open console'),
-    me.admin ? el('button', { onclick: () => adminPage(root, start) }, 'Administration') : null,
+    me.admin ? el('button', { onclick: () => adminPage(root, async () => { await loadBrand(); start(); }) }, 'Administration') : null,
     el('button', { onclick: () => passwordPage(null, start) }, 'Change password'),
     el('button', { onclick: signOut }, 'Sign out')));
 }
@@ -105,7 +114,7 @@ async function signOut() {
 // ---- the console ----
 const state = {
   socket: null, nodes: [], zones: [], live: new Map(), selected: null, tx: null, scanning: null, offer: null,
-  message: '', panel: null, engaged: false, learning: false,
+  message: '', panel: null, engaged: false, learning: false, off: [],
 };
 let audio = null;
 
@@ -127,7 +136,14 @@ function sendChoice(n) { send({ t: 'set', id: n.id, ...choice(n) }); }
 function connect(id) { send({ t: 'connect', id }); state.live.set(id, { ...liveOf(id), link: { state: 'connecting' } }); }
 function disconnect(id) { send({ t: 'disconnect', id }); state.live.delete(id); }
 function connectAll() { zoneNodes().filter((n) => !active(n.id)).forEach((n) => connect(n.id)); render(); }
-function disconnectAll() { [...state.live.keys()].forEach(disconnect); render(); }
+
+// The gateway's own calls to the nodes, which everyone shares.
+const isOff = (id) => state.off.includes(id);
+function link(nodes, on) {
+  const what = nodes.length === 1 ? `${nodes[0].number} ${nodes[0].name}` : `all ${nodes.length} nodes shown`;
+  if (!on && !confirm(`Disconnect ${what} for everyone? It stays down until an administrator reconnects it.`)) return;
+  send({ t: 'link', ids: nodes.map((n) => n.id), on });
+}
 function select(id) {
   if (ptt.held.size) return;
   state.selected = id;
@@ -138,13 +154,13 @@ function select(id) {
 function setZone(zone) {
   if (ptt.held.size || state.tx || !state.zones.length) return;
   const count = state.zones.length;
-  const connected = [...state.live.keys()].some(active);
+  // Leave the old zone's calls; the gateway keeps them up.
   [...state.live.keys()].forEach(disconnect);
   prefs.zone = (zone + count) % count;
   save();
   const first = zoneNodes()[0];
   if (first) select(first.id);
-  if (connected) connectAll();
+  connectAll();
   render();
 }
 
@@ -241,7 +257,7 @@ async function console_() {
   open();
 }
 
-function open(reconnect = []) {
+function open() {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   const socket = new WebSocket(`${scheme}://${location.host}/ws`);
   socket.binaryType = 'arraybuffer';
@@ -254,10 +270,9 @@ function open(reconnect = []) {
     }
     const m = JSON.parse(e.data);
     if (m.t === 'reload') reload = true;
-    else receive(m, reconnect);
+    else receive(m);
   };
   socket.onclose = async () => {
-    const wanted = state.nodes.filter((n) => active(n.id)).map(nodeKey);
     ptt.releaseAll();
     state.live.clear();
     state.tx = state.scanning = null;
@@ -268,11 +283,11 @@ function open(reconnect = []) {
     } catch (x) {
       if (/sign in/i.test(x.message)) { location.reload(); return; }
     }
-    setTimeout(() => open(wanted), reload ? 200 : 2000);
+    setTimeout(open, reload ? 200 : 2000);
   };
 }
 
-function receive(m, reconnect) {
+function receive(m) {
   switch (m.t) {
     case 'hello': {
       state.nodes = m.nodes;
@@ -283,8 +298,7 @@ function receive(m, reconnect) {
       const shown = zoneNodes();
       state.selected = shown[0]?.id ?? null;
       if (state.selected) send({ t: 'select', id: state.selected });
-      if (reconnect.length) state.nodes.filter((n) => reconnect.includes(nodeKey(n))).forEach((n) => connect(n.id));
-      else if (prefs.connectOnStart) connectAll();
+      connectAll();
       break;
     }
     case 'link':
@@ -297,6 +311,7 @@ function receive(m, reconnect) {
       for (const [id, live] of state.live) live.level = m.v[id] ?? 0;
       drawMeters();
       return;
+    case 'off': state.off = m.ids; break;
     case 'selected': state.selected = m.id; break;
     case 'offer': state.offer = m.id; break;
     case 'scanning': state.scanning = m.id; break;
@@ -473,6 +488,7 @@ async function engage(on) {
 // ---- drawing ----
 function condition(id) {
   const live = liveOf(id);
+  if (isOff(id)) return ['', 'DISCONNECTED'];
   if (state.tx === id) return ['tx', 'TRANSMITTING'];
   if (live.link?.state === 'connected') return live.busy ? ['rx', 'RECEIVING'] : ['clear', 'CLEAR'];
   if (live.link?.state === 'connecting') return ['wait', 'CONNECTING'];
@@ -495,7 +511,7 @@ function nodeCard(n) {
       chip('TX', state.selected === n.id, () => select(n.id)),
       chip('Scan', chosen.scan, () => toggle(n, 'scan')),
       chip('Mute', chosen.muted, () => toggle(n, 'muted')),
-      chip(active(n.id) ? 'Disconnect' : 'Connect', false, () => { (active(n.id) ? disconnect : connect)(n.id); render(); })));
+      me.admin ? chip(isOff(n.id) ? 'Connect' : 'Disconnect', isOff(n.id), () => link([n], isOff(n.id))) : null));
 }
 
 function drawMeters() {
@@ -595,7 +611,7 @@ function settings() {
     el('h2', {}, 'Audio'), el('div', { class: 'form' },
       number('Volume %', 'volume', 0, 200, () => { audio.volume.gain.value = prefs.volume / 100; }),
       check('Full duplex (headset)', 'fullDuplex', options), check('Mute all while talking (simplex)', 'muteAll', options),
-      check('Connect on startup', 'connectOnStart'), check('High contrast (light)', 'light', theme)),
+      check('High contrast (light)', 'light', theme)),
     el('h2', {}, 'Hardware'), el('div', { class: 'form' },
       field('Input', 'input', { off: 'None', rc28: 'Icom RC-28', controller: 'Game controller', keyboard: 'Space bar' },
         () => { state.learning = false; engage(false); })),
@@ -608,7 +624,8 @@ function render() {
   if (!state.socket) return;
   // Redrawing would close an open list or lose what is being typed.
   if (document.activeElement && /^(SELECT|INPUT)$/.test(document.activeElement.tagName) && dragging) return;
-  const any = [...state.live.keys()].some(active);
+  const shown = zoneNodes();
+  const allOff = shown.length > 0 && shown.every((n) => isOff(n.id));
   const panel = (name) => () => { state.panel = state.panel === name ? null : name; render(); };
   const selected = state.nodes[(state.selected ?? 0) - 1];
   const receiving = zoneNodes().filter((n) => liveOf(n.id).busy).map((n) => n.name);
@@ -616,8 +633,11 @@ function render() {
   const scroll = window.scrollY;
   root.replaceChildren(
     el('header', {},
-      el('div', { class: 'row' }, el('div', { class: 'grow' }, el('h1', {}, 'ASL Dispatch'), el('small', {}, `WEB CONSOLE · ${me.name.toUpperCase()}`)),
-        el('button', { class: 'on', onclick: () => (any ? disconnectAll() : connectAll()) }, any ? 'Disconnect all' : 'Connect all')),
+      el('div', { class: 'row' }, logo('mark'),
+        el('div', { class: 'grow' }, el('h1', {}, brand.name), el('small', {}, `WEB CONSOLE · ${me.name.toUpperCase()}`)),
+        me.admin && shown.length
+          ? el('button', { class: 'on', onclick: () => link(shown, allOff) }, allOff ? 'Connect all' : 'Disconnect all')
+          : null),
       el('div', { class: 'row tools' },
         tools('DTMF', state.panel === 'dtmf', panel('dtmf')),
         tools('SCAN', prefs.scan, () => { prefs.scan = !prefs.scan; save(); options(); render(); }),
@@ -644,4 +664,5 @@ addEventListener('focusout', () => { dragging = false; });
 // Captured, to happen before the list's own handler redraws.
 addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') dragging = false; }, true);
 
-api('GET', '/api/me').then((user) => { me = user; if (me.mustChange) passwordPage(null); else start(); }, () => loginPage());
+loadBrand().then(() => api('GET', '/api/me'))
+  .then((user) => { me = user; if (me.mustChange) passwordPage(null); else start(); }, () => loginPage());

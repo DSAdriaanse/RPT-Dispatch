@@ -90,6 +90,12 @@ users can all be edited in the browser.
   shared by everyone, however many are signed in. The node sees one station;
   the activity log says who keyed. One person talks on a node at a time, and the
   others hear them.
+- **Disconnecting a node** is for administrators. It takes the gateway's call
+  down for everyone and keeps it down until one of them reconnects it. Other
+  users have no connect or disconnect buttons.
+- **Branding:** set your own name and logo under Administration > Branding.
+- **Activity:** sign-ins and sign-outs, consoles opened and closed, each
+  transmission with its length, and DTMF, in the Activity tab and `activity.log`.
 - **HTTPS:** on by default with a self-made certificate, because browsers allow
   the microphone only over HTTPS. A plain `http://` address is redirected. Behind a reverse proxy that does HTTPS, use
   `--http`; the proxy must pass WebSockets, keep the `Host` header and send

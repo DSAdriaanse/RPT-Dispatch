@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use asld_client::{Command, Engine, Follow, Link, Mdc, Meters, NodeSpec, Options, Resume, Start, Update};
 use asld_core::ulaw;
@@ -35,6 +35,12 @@ enum Request {
     },
     Dtmf {
         digits: String,
+    },
+    /// Take the gateway's own call to these nodes down or bring it back.
+    /// Administrators only.
+    Link {
+        ids: Vec<u32>,
+        on: bool,
     },
     Set {
         id: u32,
@@ -83,12 +89,14 @@ impl Settings {
 /// The nodes this user may see, with how to reach each.
 struct View {
     specs: BTreeMap<u32, NodeSpec>,
+    keys: BTreeMap<u32, String>,
     hello: Value,
 }
 
 fn view(data: &Data, user: &User) -> View {
     let mut specs = BTreeMap::new();
     let mut nodes = Vec::new();
+    let mut keys = BTreeMap::new();
     let mut zones: Vec<(String, Vec<u32>)> = data.zones.iter().map(|z| (z.name.clone(), Vec::new())).collect();
     for server in &data.servers {
         for node in &server.nodes {
@@ -122,6 +130,7 @@ fn view(data: &Data, user: &User) -> View {
                 }
             }
             specs.insert(id, spec);
+            keys.insert(id, node_key(server, node));
         }
     }
     let zones: Vec<Value> = zones
@@ -130,7 +139,7 @@ fn view(data: &Data, user: &User) -> View {
         .map(|(name, members)| json!({ "name": name, "nodes": members }))
         .collect();
     let hello = json!({ "t": "hello", "nodes": nodes, "zones": zones, "name": user.name });
-    View { specs, hello }
+    View { specs, keys, hello }
 }
 
 fn link(link: &Link) -> Value {
@@ -161,6 +170,13 @@ async fn send(socket: &mut WebSocket, value: &Value) -> bool {
     socket.send(Message::Text(value.to_string().into())).await.is_ok()
 }
 
+/// Which of the page's nodes an administrator has disconnected.
+fn off(data: &Data, keys: &BTreeMap<u32, String>) -> Vec<u32> {
+    let down: Vec<String> =
+        data.servers.iter().flat_map(|s| s.nodes.iter().filter(|n| n.off).map(move |n| node_key(s, n))).collect();
+    keys.iter().filter(|(_, key)| down.contains(key)).map(|(&id, _)| id).collect()
+}
+
 /// Counts a user's open pages for as long as it lives.
 struct Online(Arc<App>, String);
 
@@ -182,7 +198,7 @@ impl Drop for Online {
 pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
     let _online = Online::new(app.clone(), user.name.clone());
     let revision = app.revision.load(Ordering::SeqCst);
-    let View { mut specs, hello } = app.store.read(|d| view(d, &user));
+    let View { mut specs, keys, hello } = app.store.read(|d| view(d, &user));
     if !send(&mut socket, &hello).await {
         return;
     }
@@ -193,6 +209,9 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
     let mut ticks = 0u32;
     let mut quiet = true;
     let (mut selected, mut sending) = (None, None);
+    let mut since = Instant::now();
+    let mut held = None;
+    app.store.log(&user.name, "opened the console");
     loop {
         tokio::select! {
             _ = ticker.tick() => {
@@ -209,14 +228,27 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                     }
                 }
                 let mut gone = false;
+                if ticks.is_multiple_of(10) {
+                    let now = app.store.read(|d| off(d, &keys));
+                    if held.as_ref() != Some(&now) {
+                        gone |= !send(&mut socket, &json!({ "t": "off", "ids": now })).await;
+                        held = Some(now);
+                    }
+                }
                 while let Ok(update) = engine.updates.try_recv() {
                     match &update {
                         Update::Selected(id) => selected = Some(*id),
                         Update::Transmit(id) => {
                             let node = id.or(sending).and_then(|id| specs.get(&id));
                             if let Some(node) = node {
-                                let what = if id.is_some() { "keyed" } else { "unkeyed" };
-                                app.store.log(&user.name, &format!("{what} {} {}", node.config.node, node.label));
+                                let what = match id {
+                                    Some(_) => {
+                                        since = Instant::now();
+                                        "transmit start".to_string()
+                                    }
+                                    None => format!("transmit end ({} s)", since.elapsed().as_secs_f32().round()),
+                                };
+                                app.store.log(&user.name, &format!("{what} on {} {}", node.config.node, node.label));
                             }
                             sending = *id;
                         }
@@ -259,7 +291,6 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                 match request {
                     Some(Request::Connect { id }) => {
                         if let Some(spec) = specs.get(&id) {
-                            app.store.log(&user.name, &format!("connect {} {}", spec.config.node, spec.label));
                             engine.send(Command::Connect(spec.clone()));
                         }
                     }
@@ -273,6 +304,33 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                         }
                         engine.send(Command::Dtmf(digits));
                     }
+                    Some(Request::Link { ids, on }) if user.admin => {
+                        let wanted: Vec<&String> = ids.iter().filter_map(|id| keys.get(id)).collect();
+                        let changed = app.store.change(|d| {
+                            let mut changed = Vec::new();
+                            for server in &mut d.servers {
+                                for i in 0..server.nodes.len() {
+                                    let key = node_key(server, &server.nodes[i]);
+                                    if wanted.contains(&&key) && server.nodes[i].off == on {
+                                        server.nodes[i].off = !on;
+                                        changed.push(server.nodes[i].number.clone());
+                                    }
+                                }
+                            }
+                            Ok(changed)
+                        });
+                        match changed {
+                            Ok(changed) if !changed.is_empty() => {
+                                app.connect_nodes();
+                                let what = if on { "reconnected" } else { "disconnected" };
+                                app.store.log(&user.name, &format!("{what} {} for everyone", changed.join(", ")));
+                            }
+                            Ok(_) => {}
+                            Err(why) => {
+                                send(&mut socket, &json!({ "t": "notice", "text": why })).await;
+                            }
+                        }
+                    }
                     Some(Request::Set { id, scan, muted }) => {
                         if let Some(spec) = specs.get_mut(&id) {
                             (spec.scan, spec.muted) = (scan, muted);
@@ -285,6 +343,12 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
             }
         }
     }
+    if sending.is_some() {
+        if let Some(node) = sending.and_then(|id| specs.get(&id)) {
+            app.store.log(&user.name, &format!("transmit cut off on {} {}", node.config.node, node.label));
+        }
+    }
+    app.store.log(&user.name, "closed the console");
     // Hanging up waits for the calls, so do it off the async threads.
     let _ = tokio::task::spawn_blocking(move || drop(engine)).await;
 }
