@@ -96,7 +96,8 @@ users can all be edited in the browser.
 - **Branding:** set your own name and logo under Administration > Branding.
 - **Choppy transmit:** each "transmit end" line in the Activity log gives what
   arrived from the microphone and what went to the node, and the settings folder
-  holds both as `last-mic.wav` and `last-sent.wav`. Echo and noise removal are off unless
+  holds both as `last-mic.wav` and `last-sent.wav`. `last-received.wav` is what
+  was last sent to a page to play. Echo and noise removal are off unless
   turned on in the user's Settings.
 - **On a phone:** open the page, then in Safari use Share > Add to Home Screen,
   or in Chrome use the menu > Add to Home screen. It uses your name and logo.

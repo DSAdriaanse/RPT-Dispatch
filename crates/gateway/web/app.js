@@ -226,6 +226,21 @@ const ulawEncode = (sample) => {
 };
 
 async function openAudio() {
+  // The microphone first: opening it can change the rate the phone's sound
+  // hardware runs at, and a player set up before that stutters on iOS.
+  if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+  let stream = null;
+  try {
+    // Echo and noise removal can chop speech up, so they are off unless asked
+    // for. Received audio is muted while talking, so there is little to echo.
+    const clean = prefs.micCleanup;
+    stream = await navigator.mediaDevices.getUserMedia(
+      { audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: true } });
+  } catch {
+    state.message = location.protocol === 'https:' || location.hostname === 'localhost'
+      ? 'No microphone: you can listen only. Allow it in the browser and reload.'
+      : 'Browsers allow the microphone only over HTTPS: you can listen only.';
+  }
   const context = new AudioContext();
   await context.audioWorklet.addModule('/audio.js');
   // Another app, a call or the lock screen can take the sound away.
@@ -233,31 +248,20 @@ async function openAudio() {
   const playback = new AudioWorkletNode(context, 'playback', { outputChannelCount: [2] });
   const volume = new GainNode(context, { gain: prefs.volume / 100 });
   playback.connect(volume).connect(context.destination);
-  audio = { context, playback, volume, mic: null };
+  audio = { context, playback, volume, mic: stream };
   await context.resume();
-  try {
-    // Echo and noise removal can chop speech up, so they are off unless asked
-    // for. Received audio is muted while talking, so there is little to echo.
-    const clean = prefs.micCleanup;
-    const stream = await navigator.mediaDevices.getUserMedia(
-      { audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: true } });
-    const capture = new AudioWorkletNode(context, 'capture');
-    context.createMediaStreamSource(stream).connect(capture);
-    // Silent, but it keeps the capture running.
-    capture.connect(new GainNode(context, { gain: 0 })).connect(context.destination);
-    capture.port.onmessage = (e) => {
-      // This arrives even when the page is in the background.
-      ptt.confirm();
-      if (!(ptt.held.size || state.tx !== null) || state.socket?.readyState !== WebSocket.OPEN) return;
-      state.socket.send(Uint8Array.from(e.data, ulawEncode));
-    };
-    audio.mic = stream;
-    stream.getAudioTracks()[0].onended = () => { if (audio?.mic === stream) restoreAudio(); };
-  } catch {
-    state.message = location.protocol === 'https:' || location.hostname === 'localhost'
-      ? 'No microphone: you can listen only. Allow it in the browser and reload.'
-      : 'Browsers allow the microphone only over HTTPS: you can listen only.';
-  }
+  if (!stream) return;
+  stream.getAudioTracks()[0].onended = () => { if (audio?.mic === stream) restoreAudio(); };
+  const capture = new AudioWorkletNode(context, 'capture');
+  context.createMediaStreamSource(stream).connect(capture);
+  // Silent, but it keeps the capture running.
+  capture.connect(new GainNode(context, { gain: 0 })).connect(context.destination);
+  capture.port.onmessage = (e) => {
+    // This arrives even when the page is in the background.
+    ptt.confirm();
+    if (!(ptt.held.size || state.tx !== null) || state.socket?.readyState !== WebSocket.OPEN) return;
+    state.socket.send(Uint8Array.from(e.data, ulawEncode));
+  };
 }
 
 // iPhones and iPads cut the microphone off when locked or left, and do not give

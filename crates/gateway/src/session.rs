@@ -208,6 +208,8 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
     let mut ticker = tokio::time::interval(Duration::from_millis(20));
     let mut ticks = 0u32;
     let mut quiet = true;
+    // What was last sent to this page to play, and how long it has been quiet.
+    let (mut heard, mut quiet_for) = (Vec::new(), 0u32);
     let (mut selected, mut sending) = (None, None);
     let mut since = Instant::now();
     let mut held = None;
@@ -283,6 +285,13 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                 // Send sound while there is some, and one silent frame after.
                 let frame = audio.pull();
                 let silent = frame.iter().all(|&s| s == 0);
+                quiet_for = if silent { quiet_for.saturating_add(1) } else { 0 };
+                if quiet_for < 50 && (!silent || !heard.is_empty()) && heard.len() < 8000 * 60 {
+                    heard.extend_from_slice(&frame);
+                } else if quiet_for == 50 && !heard.is_empty() {
+                    app.store.save_audio("last-received.wav", &heard);
+                    heard.clear();
+                }
                 if !silent || !quiet {
                     let bytes: Vec<u8> = frame.iter().map(|&s| ulaw::encode(s)).collect();
                     gone |= socket.send(Message::Binary(bytes.into())).await.is_err();
