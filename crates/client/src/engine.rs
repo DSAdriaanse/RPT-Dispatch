@@ -840,6 +840,12 @@ impl Worker {
             for event in events {
                 let event = match event {
                     LineEvent::Call(event) => event,
+                    LineEvent::Relay(bytes) => {
+                        let samples: Vec<i16> = bytes.iter().map(|&b| ulaw::decode(b)).collect();
+                        node.spec.meters.rx(&samples);
+                        self.audio.play_relay(id, &samples);
+                        continue;
+                    }
                     LineEvent::Down(why, after) => {
                         lost = Some((why, after));
                         continue;

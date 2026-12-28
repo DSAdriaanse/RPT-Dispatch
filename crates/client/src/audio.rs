@@ -12,8 +12,9 @@ type Queue = Arc<Mutex<VecDeque<i16>>>;
 /// Everything heard from the speaker, summed at 8 kHz.
 #[derive(Default)]
 struct Mixer {
-    /// Received audio per node, with its gain.
-    sources: BTreeMap<u32, (Jitter, f32)>,
+    /// Audio per node, with its gain: what the node sends, and another user of
+    /// the same gateway talking on it. Two streams cannot share one queue.
+    sources: BTreeMap<u32, ([Jitter; 2], f32)>,
     /// Locally generated tones, played one after another.
     tones: VecDeque<i16>,
     /// The talk-deny tone sounds for as long as this is set.
@@ -25,8 +26,10 @@ struct Mixer {
 impl Mixer {
     fn next(&mut self) -> i16 {
         let mut sum = 0.0;
-        for (jitter, gain) in self.sources.values_mut() {
-            sum += f32::from(jitter.next()) * *gain;
+        for (streams, gain) in self.sources.values_mut() {
+            for jitter in streams {
+                sum += f32::from(jitter.next()) * *gain;
+            }
         }
         sum += f32::from(self.tones.pop_front().unwrap_or(0));
         if self.deny {
@@ -189,14 +192,24 @@ impl Audio {
         let entry = mixer.sources.entry(source).or_default();
         if entry.1 == 0.0 && gain > 0.0 {
             // Do not play what arrived while it was silent.
-            entry.0.clear();
+            entry.0.iter_mut().for_each(Jitter::clear);
         }
         entry.1 = gain;
     }
 
+    /// What the node sends.
     pub fn play(&self, source: u32, samples: &[i16]) {
-        if let Some((jitter, _)) = self.mixer.lock().unwrap().sources.get_mut(&source) {
-            jitter.push(samples);
+        self.queue(source, 0, samples);
+    }
+
+    /// Another gateway user talking on the node.
+    pub fn play_relay(&self, source: u32, samples: &[i16]) {
+        self.queue(source, 1, samples);
+    }
+
+    fn queue(&self, source: u32, stream: usize, samples: &[i16]) {
+        if let Some((streams, _)) = self.mixer.lock().unwrap().sources.get_mut(&source) {
+            streams[stream].push(samples);
         }
     }
 
@@ -374,6 +387,19 @@ mod device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Queued as one, the two would alternate, 20 ms of each, with holes in both.
+    #[test]
+    fn another_user_is_mixed_with_the_node_not_queued_behind_it() {
+        let mut mixer = Mixer { volume: 1.0, ..Mixer::default() };
+        let (streams, gain) = mixer.sources.entry(1).or_default();
+        *gain = 1.0;
+        for _ in 0..3 {
+            streams[0].push(&[100; 160]);
+            streams[1].push(&[1000; 160]);
+        }
+        assert!((0..480).all(|_| mixer.next() == 1100));
+    }
 
     #[test]
     fn a_remote_microphone_keeps_a_cushion() {

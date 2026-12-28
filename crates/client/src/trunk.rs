@@ -39,6 +39,9 @@ impl TrunkSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineEvent {
     Call(Event),
+    /// Another member's voice. It is not part of what the node sends, so it
+    /// is queued apart and mixed with it.
+    Relay(Vec<u8>),
     /// The call dropped; it is made again after this many seconds.
     Down(String, u64),
 }
@@ -418,7 +421,7 @@ impl Member {
             if t.sent.len() < 8000 * 60 {
                 t.sent.extend_from_slice(ulaw);
             }
-            t.tell(&LineEvent::Call(Event::Voice(ulaw.to_vec())), Some(id));
+            t.tell(&LineEvent::Relay(ulaw.to_vec()), Some(id));
         });
     }
 
