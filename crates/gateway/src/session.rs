@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asld_client::{Command, Engine, Follow, Link, Mdc, Meters, NodeSpec, Options, Resume, Start, Update};
+use asld_client::{Command, Engine, Follow, Link, Mdc, Meters, NodeSpec, Options, Resume, Start, TrunkSpec, Update};
 use asld_core::ulaw;
 use axum::extract::ws::{Message, WebSocket};
 use serde::Deserialize;
@@ -211,6 +211,8 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
     let (mut selected, mut sending) = (None, None);
     let mut since = Instant::now();
     let mut held = None;
+    // What the browser's microphone delivered for the transmission in hand.
+    let (mut down, mut mic, mut arrived, mut longest_wait) = (false, Vec::new(), None::<Instant>, Duration::ZERO);
     app.store.log(&user.name, "opened the console");
     loop {
         tokio::select! {
@@ -250,10 +252,23 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                                     None => {
                                         let seconds = since.elapsed().as_secs_f32().round();
                                         // Tells choppy audio from the user's end apart.
-                                        match audio.take_dry() {
-                                            0 => format!("transmit end ({seconds} s)"),
-                                            n => format!("transmit end ({seconds} s, mic audio ran short {n} times)"),
-                                        }
+                                        let (sent, gap) = app.trunks.last_sent(&TrunkSpec {
+                                            host: node.host.clone(),
+                                            port: node.port,
+                                            config: node.config.clone(),
+                                        });
+                                        let sent: Vec<i16> = sent.iter().map(|&b| ulaw::decode(b)).collect();
+                                        app.store.save_audio("last-mic.wav", &mic);
+                                        app.store.save_audio("last-sent.wav", &sent);
+                                        format!(
+                                            "transmit end ({seconds} s; mic {:.1} s, longest wait {} ms; \
+                                             sent {:.1} s, longest gap {} ms; ran short {})",
+                                            mic.len() as f32 / 8000.0,
+                                            longest_wait.as_millis(),
+                                            sent.len() as f32 / 8000.0,
+                                            gap.as_millis(),
+                                            audio.take_dry(),
+                                        )
                                     }
                                 };
                                 app.store.log(&user.name, &format!("{what} on {} {}", node.config.node, node.label));
@@ -290,6 +305,13 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                     Some(Ok(Message::Binary(bytes))) => {
                         let samples: Vec<i16> = bytes.iter().take(1600).map(|&b| ulaw::decode(b)).collect();
                         audio.push_mic(&samples);
+                        let now = Instant::now();
+                        if let Some(last) = arrived.replace(now) {
+                            longest_wait = longest_wait.max(now - last);
+                        }
+                        if mic.len() < 8000 * 60 {
+                            mic.extend_from_slice(&samples);
+                        }
                         continue;
                     }
                     Some(Ok(Message::Text(text))) => serde_json::from_str::<Request>(&text).ok(),
@@ -304,7 +326,13 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                     }
                     Some(Request::Disconnect { id }) => engine.send(Command::Disconnect(id)),
                     Some(Request::Select { id }) if specs.contains_key(&id) => engine.send(Command::Select(id)),
-                    Some(Request::Ptt { down }) => engine.send(Command::Hardware(down)),
+                    Some(Request::Ptt { down: now }) => {
+                        if now && !down {
+                            (mic, arrived, longest_wait) = (Vec::new(), None, Duration::ZERO);
+                        }
+                        down = now;
+                        engine.send(Command::Hardware(now));
+                    }
                     Some(Request::Dtmf { digits }) => {
                         let digits: String = digits.chars().take(32).collect();
                         if let Some(node) = selected.and_then(|id| specs.get(&id)).filter(|s| s.dtmf) {

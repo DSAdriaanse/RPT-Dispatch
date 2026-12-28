@@ -151,12 +151,27 @@ async fn run(args: Args) -> Result<(), String> {
     }
 }
 
+/// Windows otherwise times short waits in steps of about 16 ms, which is too
+/// coarse for audio sent every 20 ms.
+fn fine_timer() {
+    #[cfg(windows)]
+    {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeBeginPeriod(milliseconds: u32) -> u32;
+        }
+        // SAFETY: a plain system call taking a number; lasts until we exit.
+        unsafe { timeBeginPeriod(1) };
+    }
+}
+
 #[tokio::main]
 async fn main() {
     // The other provider needs a C toolchain to build on Windows.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let _ = provider.install_default();
+    fine_timer();
     let result = match arguments() {
         Ok(args) => run(args).await,
         Err(text) => Err(text),

@@ -312,6 +312,23 @@ impl Store {
         done.map_err(|e| format!("Not saved: {e}"))
     }
 
+    /// Keep the audio of the last transmission, for finding faults in it.
+    pub fn save_audio(&self, name: &str, samples: &[i16]) {
+        let size = samples.len() as u32 * 2;
+        let mut wav = Vec::with_capacity(size as usize + 44);
+        wav.extend(b"RIFF");
+        wav.extend((size + 36).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        // PCM, one channel, 8 kHz, 16 bits.
+        for (value, bytes) in [(16u32, 4), (1, 2), (1, 2), (8000, 4), (16000, 4), (2, 2), (16, 2)] {
+            wav.extend(&value.to_le_bytes()[..bytes]);
+        }
+        wav.extend(b"data");
+        wav.extend(size.to_le_bytes());
+        samples.iter().for_each(|s| wav.extend(s.to_le_bytes()));
+        let _ = write_private(&self.folder.join(name), &wav);
+    }
+
     /// Add to the record of who did what.
     pub fn log(&self, who: &str, what: &str) {
         let line = format!("{}  {who}  {what}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));

@@ -68,6 +68,11 @@ struct Trunk {
     talker: Option<(u64, Instant)>,
     keyed: bool,
     digits: Option<(u64, Instant)>,
+    /// The talker's audio as sent, for finding faults; a minute at most.
+    sent: Vec<u8>,
+    /// When a voice frame last left, and the longest wait between two.
+    last_voice: Option<Instant>,
+    longest_gap: Duration,
 }
 
 impl Trunk {
@@ -83,6 +88,9 @@ impl Trunk {
             talker: None,
             keyed: false,
             digits: None,
+            sent: Vec::new(),
+            last_voice: None,
+            longest_gap: Duration::ZERO,
         }
     }
 
@@ -102,6 +110,9 @@ impl Trunk {
         }
         let Some(active) = self.call.as_mut().filter(|a| a.call.is_up()) else { return };
         active.call.set_keyed(keyed, now);
+        if keyed {
+            (self.sent, self.last_voice, self.longest_gap) = (Vec::new(), None, Duration::ZERO);
+        }
         self.keyed = keyed;
         // The others hear the talker as traffic on the node.
         self.tell(&LineEvent::Call(Event::RemoteKeyed(keyed || self.busy)), Some(id));
@@ -132,11 +143,16 @@ impl Trunk {
     }
 }
 
-fn flush(active: &mut Active) {
+/// Send what is waiting; `true` if any of it was voice.
+fn flush(active: &mut Active) -> bool {
+    let mut voice = false;
     while let Some(datagram) = active.call.poll_transmit() {
+        // A short header without the top bit, then 20 ms of mu-law.
+        voice |= datagram.len() == 164 && datagram[0] & 0x80 == 0;
         // Send errors are transient on UDP; retransmission covers them.
         let _ = active.socket.send(&datagram);
     }
+    voice
 }
 
 fn dial(spec: &TrunkSpec, number: u16, now: Instant) -> Result<Active, String> {
@@ -210,7 +226,12 @@ impl State {
             while let Some(event) = active.call.poll_event() {
                 events.push(event);
             }
-            flush(active);
+            if flush(active) {
+                if let Some(last) = trunk.last_voice.filter(|_| trunk.keyed) {
+                    trunk.longest_gap = trunk.longest_gap.max(now.duration_since(last));
+                }
+                trunk.last_voice = Some(now);
+            }
             for event in events {
                 match event {
                     Event::Ended(why) => trunk.lost(why, now),
@@ -291,6 +312,13 @@ impl Trunks {
         let mut state = self.0.lock().unwrap();
         state.trunks.values_mut().for_each(|t| t.hangup(now));
         state.trunks.clear();
+    }
+
+    /// What the last transmission on a node sent, and the longest wait between
+    /// its frames.
+    pub fn last_sent(&self, spec: &TrunkSpec) -> (Vec<u8>, Duration) {
+        let state = self.0.lock().unwrap();
+        state.trunks.get(&spec.key()).map(|t| (t.sent.clone(), t.longest_gap)).unwrap_or_default()
     }
 
     /// Take a seat on the call to a node, making the call if need be.
@@ -386,6 +414,9 @@ impl Member {
             }
             if let Some(active) = t.call.as_mut() {
                 active.call.send_voice(ulaw, Instant::now());
+            }
+            if t.sent.len() < 8000 * 60 {
+                t.sent.extend_from_slice(ulaw);
             }
             t.tell(&LineEvent::Call(Event::Voice(ulaw.to_vec())), Some(id));
         });
