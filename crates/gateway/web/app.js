@@ -39,7 +39,7 @@ const FUNCTIONS = {
 // What this browser remembers.
 const prefs = stored('asld', {
   scan: false, solo: false, scanMode: 'carrier', dwell: 3, stay: 5, fullDuplex: false, muteAll: true,
-  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, listenOnly: false, awake: true, input: 'off', pad: [],
+  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, listenOnly: false, awake: true, channel: {}, input: 'off', pad: [],
   dial: 'off', travel: 25, f1: 'channelDown', f1Hold: 'zoneUp', f2: 'channelUp', f2Hold: 'zoneDown', nodes: {},
 });
 const save = () => { try { localStorage.setItem('asld', JSON.stringify(prefs)); } catch { /* private window */ } };
@@ -132,6 +132,16 @@ const send = (message) => {
 };
 const options = () => send({ t: 'options', ...prefs });
 
+// The channel last used in each zone, so leaving the page does not lose it.
+function remember(id) {
+  if (!zoneNodes().some((n) => n.id === id)) return;
+  prefs.channel[prefs.zone] = id;
+  save();
+}
+function remembered() {
+  const shown = zoneNodes();
+  return (shown.find((n) => n.id === prefs.channel[prefs.zone]) ?? shown[0])?.id ?? null;
+}
 function sendChoice(n) { send({ t: 'set', id: n.id, ...choice(n) }); }
 function connect(id) { send({ t: 'connect', id }); state.live.set(id, { ...liveOf(id), link: { state: 'connecting' } }); }
 function disconnect(id) { send({ t: 'disconnect', id }); state.live.delete(id); }
@@ -147,6 +157,7 @@ function link(nodes, on) {
 function select(id) {
   if (ptt.held.size) return;
   state.selected = id;
+  remember(id);
   state.offer = null;
   send({ t: 'select', id });
   render();
@@ -158,8 +169,8 @@ function setZone(zone) {
   [...state.live.keys()].forEach(disconnect);
   prefs.zone = (zone + count) % count;
   save();
-  const first = zoneNodes()[0];
-  if (first) select(first.id);
+  const last = remembered();
+  if (last) select(last);
   connectAll();
   render();
 }
@@ -376,8 +387,7 @@ function receive(m) {
       state.message = m.nodes.length ? '' : 'No nodes have been assigned to you yet.';
       options();
       state.nodes.forEach(sendChoice);
-      const shown = zoneNodes();
-      state.selected = shown[0]?.id ?? null;
+      state.selected = remembered();
       if (state.selected) send({ t: 'select', id: state.selected });
       connectAll();
       break;
@@ -393,7 +403,7 @@ function receive(m) {
       drawMeters();
       return;
     case 'off': state.off = m.ids; break;
-    case 'selected': state.selected = m.id; break;
+    case 'selected': state.selected = m.id; remember(m.id); break;
     case 'offer': state.offer = m.id; break;
     case 'scanning': state.scanning = m.id; break;
     case 'tx': state.tx = m.id; state.message = ''; break;
