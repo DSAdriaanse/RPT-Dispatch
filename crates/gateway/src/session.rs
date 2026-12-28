@@ -243,10 +243,18 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                             if let Some(node) = node {
                                 let what = match id {
                                     Some(_) => {
+                                        audio.take_dry();
                                         since = Instant::now();
                                         "transmit start".to_string()
                                     }
-                                    None => format!("transmit end ({} s)", since.elapsed().as_secs_f32().round()),
+                                    None => {
+                                        let seconds = since.elapsed().as_secs_f32().round();
+                                        // Tells choppy audio from the user's end apart.
+                                        match audio.take_dry() {
+                                            0 => format!("transmit end ({seconds} s)"),
+                                            n => format!("transmit end ({seconds} s, mic audio ran short {n} times)"),
+                                        }
+                                    }
                                 };
                                 app.store.log(&user.name, &format!("{what} on {} {}", node.config.node, node.label));
                             }

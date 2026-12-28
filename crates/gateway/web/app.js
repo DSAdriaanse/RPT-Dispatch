@@ -39,7 +39,7 @@ const FUNCTIONS = {
 // What this browser remembers.
 const prefs = stored('asld', {
   scan: false, solo: false, scanMode: 'carrier', dwell: 3, stay: 5, fullDuplex: false, muteAll: true,
-  follow: 'manual', volume: 100, light: false, zone: 0, input: 'off', pad: [],
+  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, input: 'off', pad: [],
   dial: 'off', travel: 25, f1: 'channelDown', f1Hold: 'zoneUp', f2: 'channelUp', f2Hold: 'zoneDown', nodes: {},
 });
 const save = () => { try { localStorage.setItem('asld', JSON.stringify(prefs)); } catch { /* private window */ } };
@@ -178,7 +178,8 @@ const ptt = {
   },
   release(source) {
     if (!this.held.delete(source)) return;
-    if (!this.held.size) send({ t: 'ptt', down: false });
+    // The gateway runs a little behind the microphone: let the last word out.
+    if (!this.held.size) setTimeout(() => { if (!this.held.size) send({ t: 'ptt', down: false }); }, 150);
     render();
   },
   confirm(now = false) {
@@ -231,8 +232,11 @@ async function openAudio() {
   audio = { context, playback, volume, mic: null };
   await context.resume();
   try {
+    // Echo and noise removal can chop speech up, so they are off unless asked
+    // for. Received audio is muted while talking, so there is little to echo.
+    const clean = prefs.micCleanup;
     const stream = await navigator.mediaDevices.getUserMedia(
-      { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      { audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: true } });
     const capture = new AudioWorkletNode(context, 'capture');
     context.createMediaStreamSource(stream).connect(capture);
     // Silent, but it keeps the capture running.
@@ -610,7 +614,8 @@ function settings() {
       field('Other traffic', 'follow', { manual: 'Keep transmit where I put it', ask: 'Ask to move', last: 'Move to last heard' }, options)),
     el('h2', {}, 'Audio'), el('div', { class: 'form' },
       number('Volume %', 'volume', 0, 200, () => { audio.volume.gain.value = prefs.volume / 100; }),
-      check('Full duplex (headset)', 'fullDuplex', options), check('Mute all while talking (simplex)', 'muteAll', options),
+      check('Full duplex (headset)', 'fullDuplex', options),
+      check('Mic echo and noise removal', 'micCleanup', () => flash('Press MENU and reopen the console to apply.')), check('Mute all while talking (simplex)', 'muteAll', options),
       check('High contrast (light)', 'light', theme)),
     el('h2', {}, 'Hardware'), el('div', { class: 'form' },
       field('Input', 'input', { off: 'None', rc28: 'Icom RC-28', controller: 'Game controller', keyboard: 'Space bar' },

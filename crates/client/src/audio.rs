@@ -1,6 +1,7 @@
 //! Microphone and speaker at 8 kHz, plus a test tone and courtesy tone.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::tones;
@@ -41,23 +42,31 @@ impl Mixer {
 #[derive(Clone)]
 pub struct Remote {
     mic: Queue,
+    /// Times the microphone audio ran out part way through a transmission.
+    dry: Arc<AtomicU32>,
     mixer: Arc<Mutex<Mixer>>,
 }
 
 impl Default for Remote {
     fn default() -> Self {
-        Remote { mic: Queue::default(), mixer: Arc::new(Mutex::new(Mixer { volume: 1.0, ..Mixer::default() })) }
+        let mixer = Arc::new(Mutex::new(Mixer { volume: 1.0, ..Mixer::default() }));
+        Remote { mic: Queue::default(), dry: Arc::default(), mixer }
     }
 }
 
 impl Remote {
-    /// Microphone audio at 8 kHz. No more than 200 ms is held.
+    /// Microphone audio at 8 kHz. No more than 300 ms is held.
     pub fn push_mic(&self, samples: &[i16]) {
         let mut queue = self.mic.lock().unwrap();
         queue.extend(samples);
-        while queue.len() > 1600 {
+        while queue.len() > MIC_LIMIT {
             queue.pop_front();
         }
+    }
+
+    /// How many times the microphone ran dry since this was last asked.
+    pub fn take_dry(&self) -> u32 {
+        self.dry.swap(0, Ordering::Relaxed)
     }
 
     /// The next 20 ms of speaker audio. Call this every 20 ms.
@@ -67,8 +76,14 @@ impl Remote {
     }
 }
 
+/// Held back from a remote microphone, whose audio arrives unevenly.
+const CUSHION: usize = 640;
+const MIC_LIMIT: usize = 2400;
+
 pub struct Audio {
     mic: Queue,
+    /// Set for a remote microphone.
+    remote: Option<(std::cell::Cell<bool>, Arc<AtomicU32>)>,
     mixer: Arc<Mutex<Mixer>>,
     tone: bool,
     phase: std::cell::Cell<u32>,
@@ -83,6 +98,7 @@ impl Audio {
         #[allow(unused_mut)]
         let mut audio = Audio {
             mic: Queue::default(),
+            remote: None,
             mixer: Arc::new(Mutex::new(Mixer { volume: 1.0, ..Mixer::default() })),
             tone,
             phase: Default::default(),
@@ -111,6 +127,7 @@ impl Audio {
     pub fn remote(remote: &Remote) -> Self {
         Audio {
             mic: remote.mic.clone(),
+            remote: Some((Default::default(), remote.dry.clone())),
             mixer: remote.mixer.clone(),
             tone: false,
             phase: Default::default(),
@@ -126,6 +143,9 @@ impl Audio {
 
     pub fn discard_mic(&self) {
         self.mic.lock().unwrap().clear();
+        if let Some((running, _)) = &self.remote {
+            running.set(false);
+        }
     }
 
     /// The next 20 ms to transmit, if available.
@@ -140,8 +160,17 @@ impl Audio {
             self.phase.set((start + 160) % 8000);
         } else {
             let mut mic = self.mic.lock().unwrap();
-            if mic.len() < 160 {
-                return None;
+            match &self.remote {
+                // Silence while the cushion fills keeps the frames evenly timed.
+                Some((running, _)) if !running.get() && mic.len() < CUSHION => return Some(frame),
+                Some((running, dry)) if mic.len() < 160 => {
+                    running.set(false);
+                    dry.fetch_add(1, Ordering::Relaxed);
+                    return Some(frame);
+                }
+                Some((running, _)) => running.set(true),
+                None if mic.len() < 160 => return None,
+                None => {}
             }
             for s in frame.iter_mut() {
                 *s = mic.pop_front().unwrap_or(0);
@@ -339,5 +368,29 @@ mod device {
             |e| eprintln!("microphone error: {e}"),
             None,
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_microphone_keeps_a_cushion() {
+        let remote = Remote::default();
+        let audio = Audio::remote(&remote);
+        remote.push_mic(&[1; 480]);
+        assert_eq!(audio.mic_frame(), Some([0; 160]), "silence until 80 ms are in hand");
+        remote.push_mic(&[1; 160]);
+        for _ in 0..4 {
+            assert_eq!(audio.mic_frame(), Some([1; 160]));
+        }
+        // Dry: silence keeps the timing until the cushion is back.
+        assert_eq!(audio.mic_frame(), Some([0; 160]));
+        remote.push_mic(&[1; 160]);
+        assert_eq!(audio.mic_frame(), Some([0; 160]));
+        remote.push_mic(&[1; 480]);
+        assert_eq!(audio.mic_frame(), Some([1; 160]));
+        assert_eq!((remote.take_dry(), remote.take_dry()), (1, 0));
     }
 }

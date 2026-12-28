@@ -94,6 +94,9 @@ users can all be edited in the browser.
   down for everyone and keeps it down until one of them reconnects it. Other
   users have no connect or disconnect buttons.
 - **Branding:** set your own name and logo under Administration > Branding.
+- **Choppy transmit:** the Activity log says "mic audio ran short" when a
+  user's audio did not arrive in time. Echo and noise removal are off unless
+  turned on in the user's Settings.
 - **On a phone:** open the page, then in Safari use Share > Add to Home Screen,
   or in Chrome use the menu > Add to Home screen. It uses your name and logo.
   This needs a certificate the phone trusts, so put the gateway behind a reverse
