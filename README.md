@@ -99,7 +99,9 @@ users can all be edited in the browser.
   holds both as `last-mic.wav` and `last-sent.wav`. `last-received.wav` is what
   was last sent to a page to play. The activity log also has a `played` line from
   the page itself: how long it waited for audio, how often it ran dry and whether
-  the microphone was open. `Listen only` in the menu keeps the microphone closed. Echo and noise removal are off unless
+  the microphone was open. `Listen only` in the menu keeps the microphone closed.
+  `Keep screen awake`, on by default, stops a phone locking while the console is
+  open (iPhone: iOS 18.4 or later for the home screen icon). Echo and noise removal are off unless
   turned on in the user's Settings.
 - **On a phone:** open the page, then in Safari use Share > Add to Home Screen,
   or in Chrome use the menu > Add to Home screen. It uses your name and logo.

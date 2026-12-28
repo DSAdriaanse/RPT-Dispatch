@@ -39,7 +39,7 @@ const FUNCTIONS = {
 // What this browser remembers.
 const prefs = stored('asld', {
   scan: false, solo: false, scanMode: 'carrier', dwell: 3, stay: 5, fullDuplex: false, muteAll: true,
-  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, listenOnly: false, input: 'off', pad: [],
+  follow: 'manual', volume: 100, light: false, zone: 0, micCleanup: false, listenOnly: false, awake: true, input: 'off', pad: [],
   dial: 'off', travel: 25, f1: 'channelDown', f1Hold: 'zoneUp', f2: 'channelUp', f2Hold: 'zoneDown', nodes: {},
 });
 const save = () => { try { localStorage.setItem('asld', JSON.stringify(prefs)); } catch { /* private window */ } };
@@ -309,6 +309,25 @@ document.addEventListener('visibilitychange', () => {
     restoreAudio();
   }
 });
+// ---- keeping the screen on ----
+let wake = null;
+let waking = false;
+// The browser drops the lock whenever the page is hidden, so ask again.
+async function keepAwake() {
+  if (!prefs.awake || !state.socket || document.hidden) {
+    wake?.release().catch(() => {});
+    wake = null;
+    return;
+  }
+  if (waking || (wake && !wake.released) || !navigator.wakeLock) return;
+  waking = true;
+  // Refused in low power mode, for one: the next touch tries again.
+  try { wake = await navigator.wakeLock.request('screen'); } catch { wake = null; }
+  waking = false;
+}
+document.addEventListener('visibilitychange', () => keepAwake());
+addEventListener('pointerdown', () => keepAwake(), true);
+
 // iOS may only allow sound to start from a touch.
 addEventListener('pointerdown', () => { if (state.socket && audioLost()) restoreAudio(); }, true);
 
@@ -323,6 +342,7 @@ function open() {
   const socket = new WebSocket(`${scheme}://${location.host}/ws`);
   socket.binaryType = 'arraybuffer';
   state.socket = socket;
+  keepAwake();
   let reload = false;
   socket.onmessage = (e) => {
     if (typeof e.data !== 'string') {
@@ -674,6 +694,7 @@ function settings() {
       check('Full duplex (headset)', 'fullDuplex', options),
       check('Mic echo and noise removal', 'micCleanup', () => flash('Press MENU and reopen the console to apply.')), check('Mute all while talking (simplex)', 'muteAll', options),
       check('Listen only (microphone closed)', 'listenOnly', restoreAudio),
+      check('Keep screen awake', 'awake', keepAwake),
       check('High contrast (light)', 'light', theme)),
     el('h2', {}, 'Hardware'), el('div', { class: 'form' },
       field('Input', 'input', { off: 'None', rc28: 'Icom RC-28', controller: 'Game controller', keyboard: 'Space bar' },
