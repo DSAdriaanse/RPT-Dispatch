@@ -131,7 +131,7 @@ users can all be edited in the browser.
 - **Forgot the password:** `asld-gateway --reset-admin`.
 - **Hardware in the browser:** the RC-28 needs Chrome or Edge. Game controllers
   and the space bar work only while the page is in front.
-- **Not yet:** MDC1200, and sign-in to the gateway from the desktop app.
+- **Not yet:** MDC1200.
 
 To run it as a Linux service, save as `/etc/systemd/system/asld-gateway.service`:
 
