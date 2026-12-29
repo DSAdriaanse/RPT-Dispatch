@@ -4,6 +4,9 @@ A native, open-source AllStarLink client that connects directly over IAX2.
 
 **Status:** phase 3, a multi-node desktop app. See [SPEC.md](SPEC.md) and [NOTES.md](NOTES.md).
 
+**[User manual](docs/MANUAL.md):** for users and administrators, with diagrams of
+direct and gateway modes.
+
 ## Gateway mode
 
 Under Configure, Connection, the desktop app can work through a gateway instead
