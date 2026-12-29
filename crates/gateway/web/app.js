@@ -3,6 +3,11 @@ import { adminPage } from '/admin.js';
 
 const root = document.getElementById('root');
 
+// Safari on iOS ignores the viewport's zoom limit, so refuse the pinch itself.
+for (const type of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
+}
+
 // ---- helpers ----
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -624,7 +629,7 @@ function view() {
     el('button', { onclick: () => setZone(prefs.zone + 1) }, '▶'),
   ] : [el('span', { class: 'grow' })];
   parts.push(el('div', { class: 'card' },
-    el('div', { class: 'row' }, zones, el('span', { class: 'switch' },
+    el('div', { class: 'row zones' }, zones, el('span', { class: 'switch' },
       el('button', { class: prefs.solo ? '' : 'on', onclick: set(false) }, 'Multi'),
       el('button', { class: prefs.solo ? 'on' : '', onclick: set(true) }, 'Single'))),
     prefs.solo ? el('div', { class: 'row gap-top' },

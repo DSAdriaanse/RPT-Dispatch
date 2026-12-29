@@ -18,6 +18,9 @@
   --tx-fill: #ffe0e0; --tx-line: #b00000; --tx-text: #8a0000;
 }
 * { box-sizing: border-box; }
+/* Fixed scale: scrolling only, no pinch or double-tap zoom. */
+html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button { touch-action: manipulation; }
 body { margin: 0; background: var(--page); color: var(--text);
   font: 14px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -103,3 +106,12 @@ pre { white-space: pre-wrap; font-size: 12px; margin: 0; }
 .log { max-height: 55vh; overflow-y: auto; }
 img.mark { height: 36px; max-width: 120px; object-fit: contain; }
 img.logo { display: block; max-height: 96px; max-width: 100%; margin: 0 auto 12px; object-fit: contain; }
+
+/* iOS zooms in on a field with text smaller than this. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }
+  /* The zone row is tight on a phone; the viewport's scale limit covers it. */
+  .zones select { font-size: 14px; padding: 4px 2px 4px 6px; }
+  .zones { gap: 6px; }
+  .zones button { padding-left: 9px; padding-right: 9px; }
+}
