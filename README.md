@@ -2,7 +2,7 @@
 
 A native, open-source AllStarLink client that connects directly over IAX2.
 
-**Status:** phase 3, a multi-node desktop app. See [SPEC.md](SPEC.md) and [NOTES.md](NOTES.md).
+**Status:** public beta. [Download](https://github.com/DSAdriaanse/RPT-Dispatch/releases). See [SPEC.md](SPEC.md) and [NOTES.md](NOTES.md).
 
 **[User manual](docs/MANUAL.md):** for users and administrators, with diagrams of
 direct and gateway modes.
@@ -109,21 +109,22 @@ users can all be edited in the browser.
   users have no connect or disconnect buttons.
 - **Branding:** set your own name and logo under Administration > Branding.
 - **Choppy transmit:** each "transmit end" line in the Activity log gives what
-  arrived from the microphone and what went to the node, and the settings folder
-  holds both as `last-mic.wav` and `last-sent.wav`. `last-received.wav` is what
-  was last sent to a page to play. The activity log also has a `played` line from
-  the page itself: how long it waited for audio, how often it ran dry and whether
-  the microphone was open. `Listen only` in the menu keeps the microphone closed.
+  arrived from the microphone and what went to the node. Audio is saved only
+  with `--record-audio`, as `last-mic.wav`, `last-sent.wav` and
+  `last-received.wav`. The activity log also has a `played` line from the page
+  itself: how long it waited for audio, how often it ran dry and whether the
+  microphone was open. `Listen only` in the menu keeps the microphone closed.
   `Keep screen awake`, on by default, stops a phone locking while the console is
-  open (iPhone: iOS 18.4 or later for the home screen icon). Echo and noise removal are off unless
-  turned on in the user's Settings.
+  open (iPhone: iOS 18.4 or later for the home screen icon). Echo and noise
+  removal are off unless turned on in the user's Settings.
 - **On a phone:** open the page, then in Safari use Share > Add to Home Screen,
   or in Chrome use the menu > Add to Home screen. It uses your name and logo.
   This needs a certificate the phone trusts, so put the gateway behind a reverse
   proxy with a real one (`--http`). Sound stops if the phone locks or the app is
   left.
 - **Activity:** sign-ins and sign-outs, consoles opened and closed, each
-  transmission with its length, and DTMF, in the Activity tab and `activity.log`.
+  transmission with its length, and DTMF, in the Activity tab and in daily
+  files in the `logs` folder, kept for 7 days unless changed.
 - **HTTPS:** on by default with a self-made certificate, because browsers allow
   the microphone only over HTTPS. A plain `http://` address is redirected. Behind a reverse proxy that does HTTPS, use
   `--http`; the proxy must pass WebSockets, keep the `Host` header and send

@@ -23,6 +23,11 @@ const HELP: &str = "Usage: asld-gateway [options]
                      by the desktop app. A nodes.json beside the program is
                      loaded by itself the first time.
   --reset-admin      set the admin account back to the default password
+  --record-audio     keep the last transmission's audio, for fault finding
+  --version          show the version and build date
+
+Activity logs are kept in the logs folder for 7 days; change that on the web
+page, under Administration > Activity.
 
 Node logins are entered on the web page, under Administration > Nodes.
 
@@ -35,6 +40,7 @@ struct Args {
     data: PathBuf,
     http: bool,
     reset_admin: bool,
+    record_audio: bool,
     import: Option<PathBuf>,
 }
 
@@ -45,6 +51,7 @@ fn arguments() -> Result<Args, String> {
         data: beside.unwrap_or_else(|| "asld-gateway-data".into()),
         http: false,
         reset_admin: false,
+        record_audio: false,
         import: None,
     };
     let mut given = std::env::args().skip(1);
@@ -55,6 +62,11 @@ fn arguments() -> Result<Args, String> {
             "--data" => args.data = value()?.into(),
             "--http" => args.http = true,
             "--reset-admin" => args.reset_admin = true,
+            "--record-audio" => args.record_audio = true,
+            "--version" => {
+                println!("asld-gateway {}", asld_core::build());
+                std::process::exit(0);
+            }
             "--import" => args.import = Some(value()?.into()),
             _ => return Err(HELP.into()),
         }
@@ -100,7 +112,9 @@ async fn stopped() {
 }
 
 async fn run(args: Args) -> Result<(), String> {
-    let store = store::Store::open(args.data.clone())?;
+    let mut store = store::Store::open(args.data.clone())?;
+    store.record_audio(args.record_audio);
+    store.log("console", &format!("gateway {} started", asld_core::build()));
     if args.reset_admin {
         store.change(|data| {
             data.users.retain(|u| !u.name.eq_ignore_ascii_case(store::DEFAULT_ADMIN));
@@ -129,6 +143,14 @@ async fn run(args: Args) -> Result<(), String> {
         store.read(|d| d.servers.iter().filter(|s| s.password.is_empty()).map(|s| s.host.clone()).collect());
     let state = Arc::new(web::App::new(store, !args.http));
     let trunks = state.trunks.clone();
+    let keeper = state.clone();
+    // A gateway that sits idle must still drop its old logs.
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            keeper.store.prune_logs();
+        }
+    });
     tokio::spawn(async move {
         stopped().await;
         // Hang up, so the nodes are not left waiting for calls that are gone.
@@ -140,7 +162,10 @@ async fn run(args: Args) -> Result<(), String> {
 
     let scheme = if args.http { "http" } else { "https" };
     let port = args.listen.port();
-    println!("ASL Dispatch gateway {}", env!("CARGO_PKG_VERSION"));
+    println!("ASL Dispatch gateway {}", asld_core::build());
+    if args.record_audio {
+        println!("Recording audio to the settings folder. Tell your users.");
+    }
     println!("Open {scheme}://localhost:{port}  (from another computer, use this one's name or address)");
     println!("Settings are in {}", args.data.display());
     if !store_needs.is_empty() {

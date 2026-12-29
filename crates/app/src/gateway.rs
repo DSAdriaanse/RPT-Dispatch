@@ -35,26 +35,46 @@ pub struct State {
     pub brand: String,
     /// The sound devices the link was started with.
     pub devices: (Option<String>, Option<String>),
+    /// Asking for a new password before the gateway will let this user in.
+    must_change: bool,
+    new_password: String,
+    again: String,
 }
 
 /// "host", "host:port" or an address copied from a browser.
 fn parse(address: &str) -> Option<(String, u16)> {
     let text = address.trim();
-    let text = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let (secure, text) = match text.split_once("://") {
+        Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https"), rest),
+        None => (false, text),
+    };
     let text = text.split('/').next()?;
     if let Some(rest) = text.strip_prefix('[') {
         let (host, after) = rest.split_once(']')?;
         let port = match after.strip_prefix(':') {
             Some(port) => port.parse().ok()?,
-            None => link::PORT,
+            None => unstated_port(host, secure),
         };
         return Some((host.to_string(), port));
     }
     match text.split_once(':') {
         Some((host, port)) if !port.contains(':') => Some((host.to_string(), port.parse().ok()?)),
-        _ => Some((text.to_string(), link::PORT)),
+        _ => Some((text.to_string(), unstated_port(text, secure))),
     }
     .filter(|(host, _)| !host.is_empty())
+}
+
+/// A public name, or an https address, is taken to be on the web's usual port,
+/// behind a proxy. A number or a local name is a gateway reached directly.
+fn unstated_port(host: &str, secure: bool) -> u16 {
+    let lower = host.to_ascii_lowercase();
+    let local = [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|end| lower.ends_with(end));
+    let public = lower.contains('.') && !local && lower.parse::<std::net::IpAddr>().is_err();
+    if secure || public {
+        443
+    } else {
+        link::PORT
+    }
 }
 
 fn account(user: &str, host: &str, port: u16) -> String {
@@ -161,6 +181,7 @@ impl App {
     /// Start a link with what the form holds. The password stays in the form
     /// until the gateway has accepted it.
     pub fn sign_in(&mut self, ctx: &egui::Context) {
+        self.gateway.must_change = false;
         let Some((host, port)) = parse(&self.gateway.address) else {
             self.gateway.status = "Enter the gateway's name or address.".into();
             return;
@@ -189,7 +210,9 @@ impl App {
             options: self.options(),
             reconnect: true,
         };
-        let gateway = Gateway { host, port, user, password: self.gateway.password.clone(), pin };
+        let password = self.gateway.password.clone();
+        let new_password = Some(self.gateway.new_password.clone()).filter(|p| !p.is_empty());
+        let gateway = Gateway { host, port, user, password, pin, new_password };
         let wake = ctx.clone();
         let (engine, events) = link::start(gateway, start, move || wake.request_repaint());
         self.devices.attach(Some(engine.sender()));
@@ -225,6 +248,15 @@ impl App {
                     self.gateway.status.clear();
                     self.gateway.untrusted = Some((fingerprint, changed));
                     // Show the question even if nodes are on screen.
+                    self.hide_nodes();
+                }
+                Event::MustChange(why) => {
+                    self.drop_link();
+                    self.gateway.new_password.clear();
+                    self.gateway.again.clear();
+                    self.gateway.status = why.unwrap_or_default();
+                    self.gateway.must_change = true;
+                    self.config.gateway.signed_in = false;
                     self.hide_nodes();
                 }
                 Event::Refused(why) => {
@@ -304,6 +336,11 @@ impl App {
             self.record(format!("Signed in to {}", self.config.gateway.address));
         }
         self.config.gateway.signed_in = true;
+        // Signed in with the new password, so that is the one to keep.
+        if !self.gateway.new_password.is_empty() {
+            self.gateway.password = std::mem::take(&mut self.gateway.new_password);
+            self.gateway.again.clear();
+        }
         if let Some((host, port)) = parse(&self.config.gateway.address) {
             let account = account(&self.config.gateway.user, &host, port);
             if let Err(e) = keychain(&account).and_then(|x| x.set_password(&self.gateway.password)) {
@@ -348,6 +385,10 @@ pub fn sign_in_form(app: &mut App, ui: &mut egui::Ui) {
         }
         return;
     }
+    if app.gateway.must_change {
+        new_password_form(app, ui);
+        return;
+    }
     let width = ui.available_width().min(300.0);
     let mut enter = false;
     let mut field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str, secret: bool| {
@@ -357,7 +398,7 @@ pub fn sign_in_form(app: &mut App, ui: &mut egui::Ui) {
         configure::paste_menu(&response);
         enter |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     };
-    field(ui, "Gateway", &mut app.gateway.address, "name or address, with :port if not 8073", false);
+    field(ui, "Gateway", &mut app.gateway.address, "such as dispatch.example.org", false);
     field(ui, "User name", &mut app.gateway.user, "", false);
     field(ui, "Password", &mut app.gateway.password, "", true);
     ui.add_space(8.0);
@@ -377,6 +418,46 @@ pub fn sign_in_form(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// A temporary password has to be replaced before the gateway lets anyone in.
+fn new_password_form(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    ui.label(RichText::new("Choose a new password, of 8 characters or more.").color(p.text));
+    ui.add_space(6.0);
+    let width = ui.available_width().min(300.0);
+    let mut enter = false;
+    for (label, text) in
+        [("New password", &mut app.gateway.new_password), ("New password again", &mut app.gateway.again)]
+    {
+        ui.label(RichText::new(label).size(12.0).color(p.muted));
+        let response = ui.add(egui::TextEdit::singleline(text).password(true).desired_width(width));
+        configure::paste_menu(&response);
+        enter |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    }
+    ui.add_space(8.0);
+    let button =
+        egui::Button::new(RichText::new("Save and sign in").font(semibold(14.0))).min_size(egui::vec2(width, 34.0));
+    if ui.add(button).clicked() || enter {
+        if app.gateway.new_password.chars().count() < 8 {
+            app.gateway.status = "Use at least 8 characters.".into();
+        } else if app.gateway.new_password != app.gateway.again {
+            app.gateway.status = "The two do not match.".into();
+        } else {
+            let ctx = ui.ctx().clone();
+            app.sign_in(&ctx);
+        }
+    }
+    if ui.button("Cancel").clicked() {
+        app.gateway.must_change = false;
+        app.gateway.password.clear();
+        app.gateway.new_password.clear();
+        app.gateway.status.clear();
+    }
+    if !app.gateway.status.is_empty() {
+        ui.add_space(8.0);
+        ui.label(RichText::new(&app.gateway.status).color(p.tint(Condition::Waiting).text));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +466,10 @@ mod tests {
     fn addresses() {
         let at = |a| parse(a);
         assert_eq!(at("shack.local"), Some(("shack.local".into(), 8073)));
+        assert_eq!(at("radiopc"), Some(("radiopc".into(), 8073)));
+        assert_eq!(at("dispatch.example.org"), Some(("dispatch.example.org".into(), 443)));
+        assert_eq!(at("dispatch.example.org:8073"), Some(("dispatch.example.org".into(), 8073)));
+        assert_eq!(at("https://radiopc"), Some(("radiopc".into(), 443)));
         assert_eq!(at(" https://192.168.1.5:9000/ "), Some(("192.168.1.5".into(), 9000)));
         assert_eq!(at("[fe80::1]:8000"), Some(("fe80::1".into(), 8000)));
         assert_eq!(at("fe80::1"), Some(("fe80::1".into(), 8073)));

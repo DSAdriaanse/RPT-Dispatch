@@ -8,5 +8,15 @@ pub mod describe;
 pub mod ulaw;
 pub mod wire;
 
+/// This release, such as 0.9.0-beta.1.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Version, build date and source commit, for showing to people.
+pub fn build() -> String {
+    let commit = env!("ASLD_BUILD_COMMIT");
+    let from = if commit.is_empty() { String::new() } else { format!(", commit {commit}") };
+    format!("{VERSION}, built {} UTC{from}", env!("ASLD_BUILD_DATE"))
+}
+
 mod call;
 pub use call::{Call, Config, Event};

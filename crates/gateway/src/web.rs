@@ -212,6 +212,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/me", get(me))
         .route("/api/password", post(password))
         .route("/api/admin", get(overview))
+        .route("/api/version", get(version))
+        .route("/api/admin/logs", put(set_log_days))
         .route("/api/admin/setup", put(setup))
         .route("/api/admin/import", post(import))
         .route("/api/admin/user", put(save_user))
@@ -304,6 +306,30 @@ fn about(user: &User) -> Value {
     json!({ "name": user.name, "callsign": user.callsign, "admin": user.admin, "mustChange": user.must_change })
 }
 
+async fn version(State(app): Shared, headers: HeaderMap) -> Reply {
+    app.user(&headers)?;
+    Ok(Json(json!({ "version": asld_core::build() })))
+}
+
+#[derive(Deserialize)]
+struct LogDays {
+    days: u32,
+}
+
+async fn set_log_days(State(app): Shared, headers: HeaderMap, Json(given): Json<LogDays>) -> Reply {
+    let admin = app.admin(&headers)?;
+    let days = given.days.min(3650);
+    app.store
+        .change(|d| {
+            d.log_days = Some(days);
+            Ok(())
+        })
+        .map_err(bad)?;
+    app.store.log(&admin.name, &format!("set logs to be kept for {days} days (0 keeps all)"));
+    app.store.prune_logs();
+    Ok(Json(json!({})))
+}
+
 async fn me(State(app): Shared, headers: HeaderMap) -> Reply {
     Ok(Json(about(&app.user(&headers)?)))
 }
@@ -352,6 +378,7 @@ async fn password(
 /// Everything an administrator edits. Passwords never leave the gateway.
 async fn overview(State(app): Shared, headers: HeaderMap) -> Reply {
     app.admin(&headers)?;
+    let log_days = app.store.log_days();
     let live = app.live.lock().unwrap().clone();
     Ok(Json(app.store.read(|d| {
         let servers: Vec<Value> = d
@@ -383,7 +410,8 @@ async fn overview(State(app): Shared, headers: HeaderMap) -> Reply {
             .into_iter()
             .map(|(node, up, people)| json!({ "node": node, "up": up, "people": people }))
             .collect();
-        json!({ "servers": servers, "zones": d.zones, "users": users, "log": app.store.recent(), "calls": calls,
+        json!({ "servers": servers, "zones": d.zones, "users": users, "log": app.store.recent(), "logDays": log_days,
+            "calls": calls,
             "brand": d.brand })
     })))
 }

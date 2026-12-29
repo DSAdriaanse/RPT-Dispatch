@@ -3,7 +3,8 @@ import { api, el } from '/app.js';
 
 export async function adminPage(root, back, tab = 'users', note = '') {
   let data;
-  try { data = await api('GET', '/api/admin'); } catch (x) { alert(x.message); back(); return; }
+  let version;
+  try { [data, { version }] = await Promise.all([api('GET', '/api/admin'), api('GET', '/api/version')]); } catch (x) { alert(x.message); back(); return; }
   const message = el('p', { class: 'muted' }, note);
   const show = (next, text) => adminPage(root, back, next, text);
   const attempt = async (run, next, done) => {
@@ -14,6 +15,7 @@ export async function adminPage(root, back, tab = 'users', note = '') {
   root.replaceChildren(
     el('header', {}, el('div', { class: 'row' }, el('h1', { class: 'grow' }, 'Administration'), el('button', { onclick: back }, 'Done'))),
     el('main', { class: 'wide' },
+      el('p', { class: 'muted' }, `Gateway ${version}`),
       el('div', { class: 'tabs' }, Object.entries(tabs).map(([key, label]) =>
         el('button', { class: key === tab ? 'on' : '', onclick: () => show(key) }, label))),
       message, body));
@@ -183,10 +185,19 @@ function importing(data, attempt) {
     el('button', { class: 'on', onclick: () => attempt(() => api('POST', '/api/admin/import', { text: text.value }), 'servers', 'Imported. Check the node logins below.') }, 'Import'));
 }
 
-function log(data) {
+function log(data, attempt) {
   const up = data.calls.filter((c) => c.up).length;
+  const days = input(String(data.logDays), { inputmode: 'numeric', size: '5' });
   return el('div', {},
-    el('p', { class: 'muted' }, 'Newest first. The whole record is in activity.log in the gateway’s settings folder.'),
+    el('p', { class: 'muted' }, 'Newest first. There is one file a day in the logs folder of the gateway’s settings.'),
+    el('div', { class: 'row gap-bottom' }, el('label', {}, 'Keep logs for (days, 0 keeps all)'), days,
+      el('button', {
+        onclick: () => {
+          const value = Number(days.value);
+          if (!Number.isInteger(value) || value < 0) { alert('Enter a whole number of days.'); return; }
+          attempt(() => api('PUT', '/api/admin/logs', { days: value }), 'log', 'Saved.');
+        },
+      }, 'Save')),
     el('div', { class: 'card scroll log' }, el('pre', {}, [...data.log].reverse().join('\n') || 'Nothing yet.')),
     el('h2', {}, `Node connections: ${up} of ${data.calls.length} up`),
     el('div', { class: 'card scroll' }, el('table', {}, data.calls.map((c) => el('tr', {},

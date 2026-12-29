@@ -1,5 +1,6 @@
 //! Everything the gateway keeps, in one file: node servers, zones and users.
 
+use chrono::{Days, NaiveDate};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,12 @@ pub struct Data {
     pub users: Vec<User>,
     /// The name shown on the web pages; blank for the program's own.
     pub brand: String,
+    /// Days of activity log to keep; 0 keeps everything. Seven if never set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_days: Option<u32>,
 }
+
+pub const LOG_DAYS: u32 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -209,6 +215,38 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 const LOG_LINES: usize = 500;
 
+fn log_name(date: NaiveDate) -> String {
+    format!("activity-{}.log", date.format("%Y-%m-%d"))
+}
+
+/// The daily log files, oldest first. Other files are left alone.
+fn log_files(folder: &Path) -> Vec<(NaiveDate, PathBuf)> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?;
+            let date = name.strip_prefix("activity-")?.strip_suffix(".log")?;
+            Some((NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?, path))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Earlier versions kept one ever-growing file. File it under the day it was
+/// last written, so that it ages out like the rest.
+fn adopt_old_log(folder: &Path) {
+    let old = folder.join("activity.log");
+    let Ok(modified) = std::fs::metadata(&old).and_then(|m| m.modified()) else { return };
+    let date = chrono::DateTime::<chrono::Local>::from(modified).date_naive();
+    let to = folder.join("logs").join(log_name(date));
+    if !to.exists() {
+        let _ = std::fs::rename(old, to);
+    }
+}
+
 /// The picture types accepted as a logo, told from how the file starts. SVG is
 /// left out, as it can carry script.
 fn image_kind(bytes: &[u8]) -> Option<&'static str> {
@@ -224,6 +262,10 @@ pub struct Store {
     folder: PathBuf,
     data: Mutex<Data>,
     recent: Mutex<VecDeque<String>>,
+    /// The day old logs were last cleared out.
+    pruned: Mutex<Option<NaiveDate>>,
+    /// Keep the audio of transmissions, for fault finding. Off unless asked for.
+    record: bool,
 }
 
 impl Store {
@@ -246,11 +288,28 @@ impl Store {
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        let log = std::fs::read_to_string(folder.join("activity.log")).unwrap_or_default();
-        let mut recent: VecDeque<String> = log.lines().rev().take(LOG_LINES).map(String::from).collect();
-        recent.make_contiguous().reverse();
-        let store = Store { folder, data: Mutex::new(data), recent: Mutex::new(recent) };
+        let logs = folder.join("logs");
+        std::fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
+        adopt_old_log(&folder);
+        let mut recent = VecDeque::new();
+        for (_, path) in log_files(&logs).iter().rev() {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            for line in text.lines().rev().take(LOG_LINES - recent.len()) {
+                recent.push_front(line.to_string());
+            }
+            if recent.len() >= LOG_LINES {
+                break;
+            }
+        }
+        let store = Store {
+            folder,
+            data: Mutex::new(data),
+            recent: Mutex::new(recent),
+            pruned: Mutex::new(None),
+            record: false,
+        };
         store.change(|_| Ok(()))?;
+        store.prune_logs();
         Ok(store)
     }
 
@@ -312,8 +371,21 @@ impl Store {
         done.map_err(|e| format!("Not saved: {e}"))
     }
 
+    /// Keep audio from now on, or remove what an earlier run kept.
+    pub fn record_audio(&mut self, on: bool) {
+        self.record = on;
+        if !on {
+            for name in ["last-mic.wav", "last-sent.wav", "last-received.wav"] {
+                let _ = std::fs::remove_file(self.folder.join(name));
+            }
+        }
+    }
+
     /// Keep the audio of the last transmission, for finding faults in it.
     pub fn save_audio(&self, name: &str, samples: &[i16]) {
+        if !self.record {
+            return;
+        }
         let size = samples.len() as u32 * 2;
         let mut wav = Vec::with_capacity(size as usize + 44);
         wav.extend(b"RIFF");
@@ -329,11 +401,16 @@ impl Store {
         let _ = write_private(&self.folder.join(name), &wav);
     }
 
-    /// Add to the record of who did what.
+    /// Add to the record of who did what, in today's file.
     pub fn log(&self, who: &str, what: &str) {
-        let line = format!("{}  {who}  {what}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+        let now = chrono::Local::now();
+        if *self.pruned.lock().unwrap() != Some(now.date_naive()) {
+            self.prune_logs();
+        }
+        let line = format!("{}  {who}  {what}", now.format("%Y-%m-%d %H:%M:%S"));
         let line: String = line.chars().filter(|c| !c.is_control()).collect();
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(self.folder.join("activity.log"));
+        let path = self.folder.join("logs").join(log_name(now.date_naive()));
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
         if let Ok(mut file) = file {
             let _ = writeln!(file, "{line}");
         }
@@ -344,6 +421,28 @@ impl Store {
         }
     }
 
+    pub fn log_days(&self) -> u32 {
+        self.read(|d| d.log_days.unwrap_or(LOG_DAYS))
+    }
+
+    /// Delete the log files older than the number of days kept.
+    pub fn prune_logs(&self) {
+        let today = chrono::Local::now().date_naive();
+        *self.pruned.lock().unwrap() = Some(today);
+        let days = self.log_days();
+        if days == 0 {
+            return;
+        }
+        let Some(oldest) = today.checked_sub_days(Days::new(u64::from(days - 1))) else { return };
+        for (date, path) in log_files(&self.folder.join("logs")) {
+            if date < oldest {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        let oldest = oldest.format("%Y-%m-%d").to_string();
+        self.recent.lock().unwrap().retain(|line| line.get(..10).is_some_and(|d| d >= oldest.as_str()));
+    }
+
     pub fn recent(&self) -> Vec<String> {
         self.recent.lock().unwrap().iter().cloned().collect()
     }
@@ -352,6 +451,27 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logs_older_than_the_days_kept_are_deleted() {
+        let folder = std::env::temp_dir().join(format!("asld-logs-{}", std::process::id()));
+        let logs = folder.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let today = chrono::Local::now().date_naive();
+        let dated = |ago| logs.join(log_name(today.checked_sub_days(Days::new(ago)).unwrap()));
+        for ago in [0, 6, 7, 30] {
+            std::fs::write(dated(ago), "x\n").unwrap();
+        }
+        std::fs::write(logs.join("notes.txt"), "mine").unwrap();
+        std::fs::write(folder.join("last-mic.wav"), "audio").unwrap();
+        let mut store = Store::open(folder.clone()).unwrap();
+        store.record_audio(false);
+        store.save_audio("last-sent.wav", &[1, 2, 3]);
+        assert!(dated(0).exists() && dated(6).exists() && logs.join("notes.txt").exists());
+        assert!(!dated(7).exists() && !dated(30).exists());
+        assert!(!folder.join("last-mic.wav").exists() && !folder.join("last-sent.wav").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     fn server() -> Server {
         let node = |n: &str| Node { number: n.into(), name: n.into(), scan: true, off: false };

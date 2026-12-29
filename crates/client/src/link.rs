@@ -45,6 +45,8 @@ pub struct Gateway {
     pub password: String,
     /// Fingerprint of a certificate the user has agreed to trust.
     pub pin: Option<String>,
+    /// The password to change to, where the gateway asks for a new one.
+    pub new_password: Option<String>,
 }
 
 /// A node this user may use, as the gateway numbers it.
@@ -72,6 +74,9 @@ pub enum Event {
     /// The certificate is not one a public authority vouches for, and not the
     /// one trusted before. Nothing was sent. The link has stopped.
     Untrusted { fingerprint: String, changed: bool },
+    /// This user must choose a new password before going on, with why the
+    /// last choice would not do. The link has stopped.
+    MustChange(Option<String>),
     /// The gateway would not sign this user in. The link has stopped.
     Refused(String),
     /// Cannot reach the gateway; trying again.
@@ -139,6 +144,7 @@ impl Ptt {
 
 enum Failure {
     Untrusted { fingerprint: String, changed: bool },
+    MustChange(Option<String>),
     Refused(String),
     Lost(String),
 }
@@ -217,6 +223,7 @@ impl Worker {
                 Ending::Failed(failure) => {
                     self.event(match failure {
                         Failure::Untrusted { fingerprint, changed } => Event::Untrusted { fingerprint, changed },
+                        Failure::MustChange(why) => Event::MustChange(why),
                         Failure::Refused(why) => Event::Refused(why),
                         Failure::Lost(why) => Event::Lost(why),
                     });
@@ -239,8 +246,8 @@ impl Worker {
     }
 
     /// Sign in, open the live connection and read the node list.
-    fn open(&self) -> Result<(Socket, Event), Failure> {
-        let g = &self.gateway;
+    fn open(&mut self) -> Result<(Socket, Event), Failure> {
+        let g = self.gateway.clone();
         let authority =
             if g.host.contains(':') { format!("[{}]:{}", g.host, g.port) } else { format!("{}:{}", g.host, g.port) };
         let login = json!({ "name": g.user, "password": g.password }).to_string();
@@ -253,6 +260,19 @@ impl Worker {
             });
         }
         let cookie = answer.cookie.ok_or_else(|| Failure::Lost("the gateway gave no session".into()))?;
+        let must = serde_json::from_slice::<Value>(&answer.body).is_ok_and(|v| v["mustChange"] == true);
+        if must {
+            let new = g.new_password.as_ref().ok_or(Failure::MustChange(None))?;
+            let change = json!({ "old": g.password, "new": new }).to_string();
+            let answer = self.request(&authority, "POST", "/api/password", Some(&cookie), &change)?;
+            if answer.status != 200 {
+                let why = String::from_utf8_lossy(&answer.body).trim().to_string();
+                return Err(Failure::MustChange(Some(why)));
+            }
+            // Later reconnections sign in with the new one.
+            self.gateway.password = new.clone();
+        }
+        self.gateway.new_password = None;
         let brand = self
             .request(&authority, "GET", "/api/brand", Some(&cookie), "")
             .ok()

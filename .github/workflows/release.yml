@@ -1,0 +1,70 @@
+# Push a tag such as v0.9.0-beta.1 to publish that version.
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Linux runners, so the programs also run on Debian 12.
+          - { os: ubuntu-22.04, platform: linux-x64 }
+          - { os: ubuntu-22.04-arm, platform: linux-arm64 }
+          - { os: windows-latest, platform: windows-x64 }
+          - { os: macos-latest, platform: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        shell: bash
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" <(tr -d '\r' < Cargo.toml)
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Package
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
+          mkdir out
+          pack() {
+            name="$1-$version-$PLATFORM"
+            shift
+            mkdir "$name" "$name/docs"
+            for program in "$@"; do cp "target/release/$program$ext" "$name/"; done
+            cp LICENSE "$name/"
+            cp crates/app/assets/Inter-LICENSE.txt "$name/"
+            cp docs/MANUAL.md docs/RELEASE_NOTES.md "$name/docs/"
+            if [ "$RUNNER_OS" = Windows ]; then 7z a -bso0 "out/$name.zip" "$name"; else tar -czf "out/$name.tar.gz" "$name"; fi
+          }
+          pack asl-dispatch asl-dispatch asld-cli
+          pack asld-gateway asld-gateway
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: out/*
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          extra=""
+          case "$GITHUB_REF_NAME" in *-*) extra=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" out/* $extra --title "ASL Dispatch $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md

@@ -769,6 +769,7 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         set_on_top(ui.ctx(), app.config.always_on_top);
         changed = true;
     }
+    note(ui, &p, &format!("Version {}", asld_core::build()));
     heading(ui, &p, "Scan");
     let c = &mut app.config;
     let mut mode = (c.scan_stop, c.scan_timed);

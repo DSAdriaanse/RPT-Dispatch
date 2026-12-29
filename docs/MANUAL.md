@@ -81,12 +81,12 @@ flowchart LR
 
 ### Get the app
 
-A browser needs nothing installed. For the desktop app, ask your
-administrator, or sign in to GitHub, open the project's **Actions** tab, choose
-the latest successful run and download `asl-dispatch` for your system from
-**Artifacts**. Unzip it and run it. The builds are not code signed, so your
-system may warn you about them. If security software blocks one, ask your
-administrator rather than switching protection off.
+A browser needs nothing installed. For the desktop app, download `asl-dispatch`
+for your system from the
+[releases page](https://github.com/DSAdriaanse/RPT-Dispatch/releases), unzip it
+and run it. The programs are not code signed, so your system may warn you about
+them. If security software blocks one, ask your administrator rather than
+switching protection off.
 
 ### Start in a browser (gateway)
 
@@ -101,19 +101,18 @@ works only when the gateway has a trusted certificate.
 
 ### Start in the desktop app (gateway)
 
-**Sign in once in a browser first** to choose your password. The app cannot do
-that step yet.
-
 1. Press **Sign in to a gateway instead**, or go to **CONFIGURE**,
    **Connection**, **Through a gateway**.
-2. Enter the gateway address, your user name and password. **Include the port**
-   if it is not 8073: a gateway on the standard web port is
-   `dispatch.example.org:443`.
+2. Enter the gateway address, your user name and password. A name such as
+   `dispatch.example.org` uses the standard web port. For a gateway reached
+   directly by number or local name, the port is 8073 unless you add another,
+   as in `192.168.1.50:9000`. A public name on port 8073 needs `:8073`.
 3. If asked about a certificate, compare the fingerprint with the one your
    administrator gives you. Trust it only if they match. If the app says a
    certificate has **changed**, check with your administrator before going on.
 
-The app stays signed in. **Sign out** is under CONFIGURE, Connection.
+The first time, you are asked to choose a new password of at least 8
+characters. The app then stays signed in. **Sign out** is under CONFIGURE, Connection.
 
 ### Start in the desktop app (direct)
 
@@ -182,8 +181,7 @@ the start screen, where you can change your password or sign out.
 | Problem | Try |
 |---|---|
 | "Wrong name or password" | Check both. After several wrong tries, wait five minutes. |
-| App: "actively refused" or cannot reach the gateway | Check the address and port, such as `:443`. |
-| App cannot sign in, but the browser can | Make sure you have chosen your own password in the browser. |
+| App: "actively refused" or cannot reach the gateway | Check the address, and add the port if it is unusual. |
 | Browser: listen only, no microphone | Allow the microphone for the site, then reload. Use `https://`. |
 | "Sound was interrupted" | Tap the screen. |
 | Phone goes silent in your pocket | Keep the console on screen. Sound stops when the phone locks or you leave the page. |
@@ -230,7 +228,8 @@ flowchart LR
 nginx is optional on a local network, and recommended for anyone connecting
 from outside.
 
-Download `asld-gateway` for your system from the latest run under **Actions**,
+Download `asld-gateway` for your system from the
+[releases page](https://github.com/DSAdriaanse/RPT-Dispatch/releases), unpack it
 and run it:
 
 ```
@@ -248,6 +247,11 @@ the firewall. Ctrl+C stops it.
 | `--http` | Plain HTTP, behind a proxy on the same machine that does HTTPS |
 | `--import FILE` | Load a node file exported by the desktop app |
 | `--reset-admin` | Set the admin account back to the default password |
+| `--record-audio` | Keep the last transmission's audio, for fault finding |
+| `--version` | Show the version and build date |
+
+The version and build date are also shown at startup, on the web start screen
+and at the top of Administration.
 
 #### Run it as a Linux service
 
@@ -355,10 +359,13 @@ needs hairpin NAT or a local DNS entry.
 ### Looking after it
 
 - **Activity** shows sign-ins, each transmission and DTMF, and which node calls
-  are up. The full record is in `activity.log`.
-- **Recordings:** for troubleshooting, the settings folder holds the latest
-  audio in `last-mic.wav`, `last-sent.wav` and `last-received.wav`. Tell your
-  users.
+  are up. There is one log file a day in the `logs` folder of the settings.
+  Files older than 7 days are deleted. Change that under **Activity**, **Keep
+  logs for**; 0 keeps them all.
+- **Audio is not recorded.** To chase an audio fault, start the gateway with
+  `--record-audio`: it then keeps the latest transmitted and received audio as
+  `last-mic.wav`, `last-sent.wav` and `last-received.wav`. Tell your users. The
+  next start without the option deletes them.
 - **Backup:** copy the settings folder while the gateway is stopped. It holds
   node passwords, so keep it private.
 - **Update:** stop the gateway, replace the program, start it again. Keep the

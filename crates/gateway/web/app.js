@@ -103,12 +103,14 @@ function passwordPage(old, back) {
 
 // A click is needed before a browser will play or record anything.
 function start() {
+  const shown = el('p', { class: 'muted' });
   root.replaceChildren(el('div', { class: 'center' },
     logo('logo'), el('h1', {}, brand.name), el('p', { class: 'muted' }, `Signed in as ${me.name}.`),
     el('button', { class: 'on', onclick: () => console_() }, 'Open console'),
     me.admin ? el('button', { onclick: () => adminPage(root, async () => { await loadBrand(); start(); }) }, 'Administration') : null,
     el('button', { onclick: () => passwordPage(null, start) }, 'Change password'),
-    el('button', { onclick: signOut }, 'Sign out')));
+    el('button', { onclick: signOut }, 'Sign out'), shown));
+  api('GET', '/api/version').then(({ version }) => { shown.textContent = `Version ${version}`; }).catch(() => {});
 }
 
 async function signOut() {
