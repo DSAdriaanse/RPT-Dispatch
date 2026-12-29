@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! MDC1200 signaling bursts, written from the protocol's published behavior:
 //! 1200 baud, a bit that differs from the one before it is sent as 1800 Hz and
 //! a repeated bit as 1200 Hz.

@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Live readings a front end polls while drawing: audio levels and link health.
 
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+/// Signal levels and link health, shared with the interface without locking.
 #[derive(Debug)]
 pub struct Meters {
     start: Instant,
@@ -27,22 +31,27 @@ impl Default for Meters {
 }
 
 impl Meters {
+    /// Note the level of received audio.
     pub(crate) fn rx(&self, samples: &[i16]) {
         self.rx_peak.fetch_max(peak(samples), Relaxed);
     }
 
+    /// Note the level of microphone audio.
     pub(crate) fn mic(&self, samples: &[i16]) {
         self.mic_peak.fetch_max(peak(samples), Relaxed);
     }
 
+    /// Note that the server has just been heard from.
     pub(crate) fn heard(&self) {
         self.heard.store(self.start.elapsed().as_millis() as u64, Relaxed);
     }
 
+    /// Note how long a ping took.
     pub(crate) fn set_round_trip(&self, ms: u32) {
         self.round_trip.store(ms, Relaxed);
     }
 
+    /// Forget the link figures when a call ends.
     pub(crate) fn reset_link(&self) {
         self.round_trip.store(u32::MAX, Relaxed);
         self.heard.store(u64::MAX, Relaxed);
@@ -53,6 +62,7 @@ impl Meters {
         (self.rx_peak.swap(0, Relaxed), self.mic_peak.swap(0, Relaxed))
     }
 
+    /// The last measured round trip.
     pub fn round_trip_ms(&self) -> Option<u32> {
         Some(self.round_trip.load(Relaxed)).filter(|&ms| ms != u32::MAX)
     }
@@ -69,6 +79,7 @@ impl Meters {
     }
 }
 
+/// The loudest sample, ignoring sign.
 fn peak(samples: &[i16]) -> u16 {
     samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0)
 }

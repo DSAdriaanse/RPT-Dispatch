@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Everything a front end needs: connections, audio, keying, scan and log.
 
 #![cfg_attr(not(feature = "audio"), allow(dead_code, unused_imports))]

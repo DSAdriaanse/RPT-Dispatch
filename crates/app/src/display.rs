@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The node display, laid out like a handheld radio's screen. It is painted at a
 //! fixed size with every item in a fixed place.
 
@@ -12,6 +15,7 @@ const SEGMENTS: usize = 20;
 /// The time-out bar turns amber this long before the limit.
 const WARNING: Duration = Duration::from_secs(30);
 
+/// What the node display shows at one moment.
 pub struct Reading {
     pub condition: Condition,
     pub number: String,
@@ -41,10 +45,12 @@ pub fn level(peak: u16) -> f32 {
     ((20.0 * (peak as f32 / 32767.0).log10() + 42.0) / 42.0).clamp(0.0, 1.0)
 }
 
+/// A duration as minutes and seconds.
 fn clock(time: Duration) -> String {
     format!("{}:{:02}", time.as_secs() / 60, time.as_secs() % 60)
 }
 
+/// How long ago something was, in the largest whole unit.
 fn ago(time: Duration) -> String {
     match time.as_secs() {
         s @ 0..60 => format!("{s} s ago"),
@@ -53,10 +59,12 @@ fn ago(time: Duration) -> String {
     }
 }
 
+/// The monospaced font at a given size.
 fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
+/// Draw the node display.
 pub fn show(ui: &mut egui::Ui, p: &Palette, r: &Reading) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);

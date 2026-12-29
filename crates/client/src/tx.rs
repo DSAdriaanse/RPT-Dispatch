@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! What goes out while keyed, one 20 ms frame at a time: an optional MDC ID,
 //! the talk-permit pause, the microphone, and an optional closing ID.
 
@@ -14,6 +17,7 @@ const TAIL_FRAMES: usize = 5;
 const GUARD_FRAMES: usize = 4;
 /// Give up waiting for the tone after this long, if the speaker has stalled.
 const TONE_LIMIT: usize = 20;
+/// What MDC1200 to send with a transmission.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Mdc {
     pub begin: bool,
@@ -33,6 +37,7 @@ pub enum Step {
     Done,
 }
 
+/// The audio sent around one transmission: MDC, permit tone and tail.
 #[derive(Debug, Default)]
 pub struct Transmission {
     mdc: Mdc,
@@ -45,6 +50,7 @@ pub struct Transmission {
     closing: bool,
 }
 
+/// Cut samples into 20 ms frames.
 fn frames(samples: &[i16]) -> impl Iterator<Item = Frame> + '_ {
     samples.chunks(160).map(|c| {
         let mut f = SILENCE;
@@ -54,6 +60,7 @@ fn frames(samples: &[i16]) -> impl Iterator<Item = Frame> + '_ {
 }
 
 impl Transmission {
+    /// Plan the opening of a transmission.
     pub fn start(mdc_settings: Mdc, permit: bool) -> Self {
         let mut script = VecDeque::new();
         if mdc_settings.begin {

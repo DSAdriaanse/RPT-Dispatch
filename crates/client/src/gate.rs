@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The one path from a push-to-talk input to the transmitter.
 //!
 //! Any doubt (lost connection, a hold that stops being confirmed, the time-out)
@@ -5,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+/// Whether to be keyed right now.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct State {
     pub keyed: bool,
@@ -12,6 +16,7 @@ pub struct State {
     pub timed_out: bool,
 }
 
+/// The push to talk safety: confirmation and time-out. It locks until released.
 #[derive(Debug)]
 pub struct Gate {
     timeout: Duration,
@@ -22,6 +27,7 @@ pub struct Gate {
 }
 
 impl Gate {
+    /// A gate with this time-out.
     pub fn new(timeout: Duration) -> Self {
         Gate { timeout, pressed: false, confirm_by: None, keyed_since: None, locked: false }
     }
@@ -41,6 +47,7 @@ impl Gate {
         }
     }
 
+    /// Let go. This also clears a lock.
     pub fn release(&mut self) {
         self.pressed = false;
         self.locked = false;
@@ -48,10 +55,12 @@ impl Gate {
         self.keyed_since = None;
     }
 
+    /// Whether push to talk is held.
     pub fn is_pressed(&self) -> bool {
         self.pressed
     }
 
+    /// Decide whether the transmitter should be keyed now.
     pub fn poll(&mut self, now: Instant, connected: bool) -> State {
         self.expire(now);
         if !self.pressed {
@@ -69,12 +78,14 @@ impl Gate {
         State { keyed: true, timed_out: false }
     }
 
+    /// Lock if a hold that needs confirming has gone unconfirmed.
     fn expire(&mut self, now: Instant) {
         if self.pressed && self.confirm_by.is_some_and(|t| now > t) {
             self.lock();
         }
     }
 
+    /// Stop transmitting until push to talk is released.
     fn lock(&mut self) {
         self.pressed = false;
         self.locked = true;

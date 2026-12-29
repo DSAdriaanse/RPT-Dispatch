@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One outgoing call: setup, reliability, audio, keying and DTMF.
 
 use std::collections::VecDeque;
@@ -15,6 +18,7 @@ const NEWKEY: &str = "!NEWKEY!";
 /// A gap this long in received audio means the node has stopped sending.
 const VOICE_GAP: Duration = Duration::from_millis(300);
 
+/// The login and node for one call.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub username: String,
@@ -27,6 +31,7 @@ pub struct Config {
     pub explicit_key: bool,
 }
 
+/// News from a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The call is up and audio, keying and DTMF may be sent.
@@ -43,6 +48,7 @@ pub enum Event {
     Ended(String),
 }
 
+/// How far a call has got.
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum State {
     Setup,
@@ -50,12 +56,14 @@ enum State {
     Ended,
 }
 
+/// A frame sent and not yet acknowledged.
 struct Pending {
     frame: Full,
     due: Instant,
     tries: u32,
 }
 
+/// One IAX2 call. It does no I/O: datagrams go in and come out.
 pub struct Call {
     cfg: Config,
     local: u16,
@@ -108,22 +116,27 @@ impl Call {
         call
     }
 
+    /// Whether the call has been answered and is still up.
     pub fn is_up(&self) -> bool {
         self.state == State::Up
     }
 
+    /// Whether the call is over.
     pub fn is_ended(&self) -> bool {
         self.state == State::Ended
     }
 
+    /// Whether we are keyed.
     pub fn is_keyed(&self) -> bool {
         self.keyed
     }
 
+    /// The next datagram to send.
     pub fn poll_transmit(&mut self) -> Option<Vec<u8>> {
         self.out.pop_front()
     }
 
+    /// The next event.
     pub fn poll_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
@@ -140,6 +153,7 @@ impl Call {
         self.send(wire::CONTROL, sub, Vec::new(), now);
     }
 
+    /// Send one DTMF digit. Returns whether it could be sent.
     pub fn send_dtmf(&mut self, digit: char, now: Instant) -> bool {
         let digit = digit.to_ascii_uppercase();
         if !self.is_up() || !"0123456789*#ABCD".contains(digit) {
@@ -172,6 +186,7 @@ impl Call {
         }
     }
 
+    /// End the call.
     pub fn hangup(&mut self, now: Instant) {
         if self.is_ended() {
             return;
@@ -222,6 +237,7 @@ impl Call {
         }
     }
 
+    /// Take in a datagram from the server.
     pub fn handle_datagram(&mut self, datagram: &[u8], now: Instant) {
         if self.is_ended() {
             return;
@@ -238,6 +254,7 @@ impl Call {
         }
     }
 
+    /// Act on a full frame for this call.
     fn handle_full(&mut self, f: Full, now: Instant) {
         if f.dst_call != self.local || (self.remote != 0 && f.src_call != self.remote) {
             return;
@@ -363,6 +380,7 @@ impl Call {
         self.events.push_back(Event::Voice(payload));
     }
 
+    /// Note the node's own keying, reporting changes.
     fn set_busy(&mut self, busy: bool) {
         if busy != self.busy {
             self.busy = busy;
@@ -370,6 +388,7 @@ impl Call {
         }
     }
 
+    /// Answer the server's password challenge.
     fn answer_auth(&mut self, body: &[u8], now: Instant) {
         let Some(challenge) = wire::find_ie(body, ie::CHALLENGE) else {
             return self.end("server asked for an unsupported login method");
@@ -382,6 +401,7 @@ impl Call {
         self.send(wire::IAX, iax::AUTHREP, reply, now);
     }
 
+    /// Ask for the call, with the server's call token if it gave one.
     fn send_new(&mut self, token: &[u8], now: Instant) {
         let mut b = Vec::new();
         wire::push_ie(&mut b, ie::VERSION, &2u16.to_be_bytes());
@@ -406,10 +426,12 @@ impl Call {
         self.send(wire::IAX, iax::NEW, b, now);
     }
 
+    /// Milliseconds since the call began, as frames are stamped.
     fn elapsed_ms(&self, now: Instant) -> u32 {
         now.duration_since(self.started).as_millis() as u32
     }
 
+    /// Send a frame that must be acknowledged.
     fn send(&mut self, kind: u8, subclass: u8, body: Vec<u8>, now: Instant) {
         let ts = self.elapsed_ms(now).max(self.last_ts + 1);
         self.send_at(ts, kind, subclass, body, now);
@@ -434,10 +456,12 @@ impl Call {
         self.unacked.push_back(Pending { frame, due: now + RETRY_FIRST, tries: 0 });
     }
 
+    /// Acknowledge a frame.
     fn ack(&mut self, timestamp: u32) {
         self.send_unsequenced(timestamp, iax::ACK);
     }
 
+    /// Send a frame that is not retried.
     fn send_unsequenced(&mut self, timestamp: u32, subclass: u8) {
         let frame = Full {
             src_call: self.local,
@@ -453,6 +477,7 @@ impl Call {
         self.out.push_back(frame.encode());
     }
 
+    /// Finish the call, saying why.
     fn end(&mut self, reason: &str) {
         if self.state != State::Ended {
             self.state = State::Ended;

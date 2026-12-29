@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Saved settings: servers, the nodes on each, and app-wide choices. Passwords
 //! are never written here; they go to the system keychain.
 
@@ -8,6 +11,7 @@ use std::time::Duration;
 use asld_client::{Follow, Mdc};
 use serde::{Deserialize, Serialize};
 
+/// Everything the app remembers between runs, saved as JSON. No passwords.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -52,6 +56,7 @@ pub struct Config {
     pub gateway: GatewaySettings,
 }
 
+/// How the app reaches the repeaters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -77,12 +82,14 @@ pub struct GatewaySettings {
     pub nodes: BTreeMap<String, NodePrefs>,
 }
 
+/// What the user chose for one of a gateway's nodes.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct NodePrefs {
     pub scan: bool,
     pub muted: bool,
 }
 
+/// What scanning does with the transmit node when another one has traffic.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FollowMode {
@@ -102,6 +109,7 @@ impl From<FollowMode> for Follow {
     }
 }
 
+/// A named set of nodes, like one position of a radio's zone knob.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Zone {
@@ -123,6 +131,7 @@ pub enum Input {
 impl Input {
     pub const ALL: [Input; 4] = [Input::Off, Input::Rc28, Input::Controller, Input::Keyboard];
 
+    /// The name shown in the input picker.
     pub fn name(self) -> &'static str {
         match self {
             Input::Off => "None",
@@ -184,6 +193,7 @@ impl Action {
         Action::ToggleView,
     ];
 
+    /// The name shown where a button's function is chosen.
     pub fn name(self) -> &'static str {
         match self {
             Action::None => "Nothing",
@@ -199,6 +209,7 @@ impl Action {
     }
 }
 
+/// What turning the RC-28 dial does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Dial {
@@ -231,6 +242,7 @@ pub struct Hardware {
 }
 
 impl Hardware {
+    /// The chosen input, or for settings saved before there was a choice, a guess at it.
     pub fn input(&self) -> Input {
         self.input.unwrap_or(match (self.rc28, &self.hotkey) {
             (true, _) => Input::Rc28,
@@ -278,6 +290,7 @@ pub struct Server {
     pub nodes: Vec<Node>,
 }
 
+/// When an MDC1200 unit ID is sent: never, at start, at end, or both.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MdcMode {
@@ -288,6 +301,7 @@ pub enum MdcMode {
     Both,
 }
 
+/// One server's MDC1200 settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MdcSettings {
@@ -297,6 +311,7 @@ pub struct MdcSettings {
     pub pre_delay_ms: u32,
 }
 
+/// One node on a server, and its scan and mute choices.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
@@ -373,6 +388,7 @@ impl Default for Node {
 }
 
 impl MdcSettings {
+    /// The unit ID as a number, if four hex digits have been entered.
     pub fn unit_id(&self) -> Option<u16> {
         let text = self.unit.trim();
         (text.len() == 4 && text.chars().all(|c| c.is_ascii_hexdigit()))
@@ -393,6 +409,7 @@ impl MdcSettings {
 }
 
 impl Server {
+    /// The transmit time limit, held to a sensible range.
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(self.timeout_s.clamp(10, 600))
     }
@@ -402,10 +419,12 @@ impl Server {
         format!("{}@{}:{}", self.user.trim(), self.host.trim(), self.port)
     }
 
+    /// Whether there is enough to try signing in.
     pub fn has_login(&self) -> bool {
         !self.host.trim().is_empty() && !self.user.trim().is_empty()
     }
 
+    /// What to call the server on screen.
     pub fn title(&self) -> &str {
         match self.name.trim() {
             "" if self.host.is_empty() => "New server",
@@ -414,12 +433,14 @@ impl Server {
         }
     }
 
+    /// Whether two entries are the same server, so an import updates rather than adds.
     fn same_place(&self, other: &Server) -> bool {
         self.host.trim().eq_ignore_ascii_case(other.host.trim()) && self.port == other.port
     }
 }
 
 impl Node {
+    /// What to call the node on screen.
     pub fn title(&self) -> String {
         match self.name.trim() {
             "" => format!("Node {}", self.number),
@@ -619,6 +640,7 @@ impl Config {
         }
     }
 
+    /// Write the settings file, creating its folder if need be.
     pub fn save(&self) -> std::io::Result<()> {
         let Some(folder) = folder() else { return Ok(()) };
         std::fs::create_dir_all(&folder)?;
@@ -639,6 +661,7 @@ struct Single {
     nodes: BTreeMap<String, SingleNode>,
 }
 
+/// The settings of the first versions, which held a single node.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct SingleNode {
@@ -648,6 +671,7 @@ struct SingleNode {
 }
 
 impl Single {
+    /// Turn old single-node settings into today's server and node list.
     fn server(mut self) -> Option<Server> {
         if self.host.trim().is_empty() {
             return None;

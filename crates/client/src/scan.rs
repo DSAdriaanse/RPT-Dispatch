@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Which node is heard while scanning: one at a time, with the transmit node
 //! taking priority. The three ways of resuming are those of a radio scanner:
 //! carrier operated (move on once quiet), time operated (move on after a set
@@ -16,6 +19,7 @@ pub enum Resume {
     Never,
 }
 
+/// Which node scanning has stopped on, and since when.
 #[derive(Debug, Default)]
 pub struct Scan {
     held: Option<u32>,
@@ -81,10 +85,12 @@ impl Scan {
         self.held
     }
 
+    /// Start scanning afresh.
     pub fn reset(&mut self) {
         *self = Scan::default();
     }
 
+    /// Move on from the held node.
     fn release(&mut self) {
         (self.held, self.quiet_since, self.since) = (None, None, None);
     }

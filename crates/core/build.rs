@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Records when and from what the programs were built.
 
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Record the build date and commit for the programs to show.
 fn main() {
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-changed=../../.git/logs/HEAD");

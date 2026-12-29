@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tones generated locally, at 8 kHz. None are ever transmitted.
 
 use std::f32::consts::TAU;
@@ -20,6 +23,7 @@ pub fn talk_permit() -> Vec<i16> {
     notes(&[(1569.0, 40), (1046.0, 40), (1569.0, 40), (1317.0, 40)], 5000.0)
 }
 
+/// The two falling notes that end a transmission.
 pub fn courtesy() -> Vec<i16> {
     notes(&[(880.0, 70), (660.0, 70)], 5000.0)
 }

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! IAX2 wire format (RFC 5456), only the parts this client uses.
 
 pub const DTMF: u8 = 1;
@@ -52,6 +55,7 @@ pub mod ie {
 
 pub const FORMAT_ULAW: u32 = 4;
 
+/// A full IAX2 frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Full {
     pub src_call: u16,
@@ -65,6 +69,7 @@ pub struct Full {
     pub body: Vec<u8>,
 }
 
+/// A decoded datagram.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Packet {
     Full(Full),
@@ -72,6 +77,7 @@ pub enum Packet {
 }
 
 impl Full {
+    /// The frame as bytes on the wire.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(12 + self.body.len());
         out.extend_from_slice(&(0x8000 | self.src_call).to_be_bytes());
@@ -84,6 +90,7 @@ impl Full {
     }
 }
 
+/// A mini frame carrying voice.
 pub fn encode_mini(src_call: u16, timestamp: u16, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + payload.len());
     out.extend_from_slice(&(src_call & 0x7FFF).to_be_bytes());
@@ -92,6 +99,7 @@ pub fn encode_mini(src_call: u16, timestamp: u16, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Read a datagram.
 pub fn decode(buf: &[u8]) -> Option<Packet> {
     let word = |i: usize| u16::from_be_bytes([buf[i], buf[i + 1]]);
     if buf.len() < 4 {
@@ -122,6 +130,7 @@ pub fn decode(buf: &[u8]) -> Option<Packet> {
     }))
 }
 
+/// Append one information element.
 pub fn push_ie(out: &mut Vec<u8>, kind: u8, data: &[u8]) {
     let data = &data[..data.len().min(255)];
     out.push(kind);

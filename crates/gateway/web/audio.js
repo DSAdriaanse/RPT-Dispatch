@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // The browser's half of the audio: the microphone down to 8 kHz, and what the
 // gateway sends up to the device's rate, with a little held back for jitter.
 
@@ -95,8 +98,11 @@ class Playback extends AudioWorkletProcessor {
       else if (this.heard && (this.idle += 1) >= 8000) {
         // A second of nothing: that sound is over.
         this.port.postMessage({
-          seconds: this.heard / 8000, wait: Math.round(this.gap * 1000), dry: this.dry,
-          buffer: this.target / 8, rate: sampleRate,
+          seconds: this.heard / 8000,
+          wait: Math.round(this.gap * 1000),
+          dry: this.dry,
+          buffer: this.target / 8,
+          rate: sampleRate,
         });
         this.reset();
       }

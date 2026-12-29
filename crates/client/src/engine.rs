@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! All node connections, on one thread: one microphone, one speaker and one
 //! transmit path shared between them. A front end sends [`Command`]s and reads
 //! [`Update`]s.
@@ -46,6 +49,7 @@ pub struct NodeSpec {
     pub meters: Arc<Meters>,
 }
 
+/// What scanning does with transmit when another node has traffic.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Follow {
     /// Transmit stays where the user put it.
@@ -57,6 +61,7 @@ pub enum Follow {
     Last,
 }
 
+/// How the user wants to listen and transmit.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
     pub talk_permit: bool,
@@ -99,6 +104,7 @@ impl Default for Options {
     }
 }
 
+/// What the engine is started with.
 #[derive(Debug, Clone)]
 pub struct Start {
     pub mic: Option<String>,
@@ -111,6 +117,7 @@ pub struct Start {
     pub reconnect: bool,
 }
 
+/// Requests from the interface to the engine.
 #[derive(Debug, Clone)]
 pub enum Command {
     Connect(NodeSpec),
@@ -135,6 +142,7 @@ pub enum Command {
     Quit,
 }
 
+/// The state of the call to one node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
     Connecting,
@@ -144,6 +152,7 @@ pub enum Link {
     Ended(String),
 }
 
+/// News from the engine to the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Update {
     Node(u32, Link),
@@ -163,6 +172,7 @@ pub enum Update {
     Notice(String),
 }
 
+/// The handle on a running engine. Dropping it ends the calls.
 pub struct Engine {
     commands: Sender<Command>,
     pub updates: Receiver<Update>,
@@ -182,6 +192,7 @@ impl Engine {
         (Engine::spawn(start, Some(remote.clone()), Some((trunks, name)), || {}), remote)
     }
 
+    /// Start the engine's thread, with local sound devices or a remote page's.
     fn spawn(
         start: Start,
         remote: Option<Remote>,
@@ -214,6 +225,7 @@ impl Engine {
         Engine { commands, updates, done }
     }
 
+    /// Give the engine a command.
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
     }
@@ -279,6 +291,7 @@ enum Wire {
 }
 
 impl Wire {
+    /// Whether the call, own or shared, is up.
     fn is_up(&self) -> bool {
         match self {
             Wire::Own { call, .. } => call.is_up(),
@@ -286,6 +299,7 @@ impl Wire {
         }
     }
 
+    /// Key or unkey the node.
     fn set_keyed(&mut self, keyed: bool, now: Instant) {
         match self {
             Wire::Own { call, .. } => call.set_keyed(keyed, now),
@@ -293,6 +307,7 @@ impl Wire {
         }
     }
 
+    /// Send one frame of audio.
     fn send_voice(&mut self, ulaw: &[u8], now: Instant) {
         match self {
             Wire::Own { call, .. } => call.send_voice(ulaw, now),
@@ -300,6 +315,7 @@ impl Wire {
         }
     }
 
+    /// Send one DTMF digit.
     fn send_dtmf(&mut self, digit: char, now: Instant) -> Result<(), String> {
         match self {
             Wire::Own { call, .. } => {
@@ -309,6 +325,7 @@ impl Wire {
         }
     }
 
+    /// End an own call, or leave a shared one.
     fn hangup(&mut self, now: Instant, log: &mut Log) {
         // Leaving a shared call is done by dropping the seat.
         if let Wire::Own { call, socket } = self {
@@ -321,12 +338,14 @@ impl Wire {
     }
 }
 
+/// A call being worked, and when the next DTMF digit may go.
 struct Active {
     wire: Wire,
     answered: bool,
     next_digit: Instant,
 }
 
+/// Where one node stands: in a call, waiting to retry, or finished.
 enum State {
     Active(Box<Active>),
     Waiting(Instant),
@@ -344,6 +363,7 @@ impl Node {
     }
 }
 
+/// The engine's record of a node.
 struct Node {
     spec: NodeSpec,
     state: State,
@@ -355,12 +375,14 @@ struct Node {
     digits: VecDeque<char>,
 }
 
+/// The transmission under way.
 struct Sending {
     node: u32,
     transmission: Transmission,
     next_frame: Instant,
 }
 
+/// The engine's thread and everything it owns.
 struct Worker {
     start: Start,
     commands: Receiver<Command>,
@@ -385,6 +407,7 @@ struct Worker {
 }
 
 impl Worker {
+    /// Set up the thread's state and open the diagnostic log.
     fn new(start: Start, audio: Audio, commands: Receiver<Command>, report: Report) -> Self {
         let log = match Log::open(start.log.as_deref()) {
             Ok(log) => log,
@@ -418,6 +441,7 @@ impl Worker {
         }
     }
 
+    /// The main loop: commands, network, timers and audio, until told to quit.
     fn run(mut self) {
         loop {
             let now = Instant::now();
@@ -439,6 +463,7 @@ impl Worker {
         }
     }
 
+    /// Act on one command.
     fn command(&mut self, command: Command, now: Instant) {
         match command {
             Command::Connect(spec) => {
@@ -516,6 +541,7 @@ impl Worker {
         }
     }
 
+    /// Make a node the transmit node.
     fn select(&mut self, id: u32) {
         // Any node can be chosen; keying one that is not connected is refused.
         if self.selected != Some(id) {
@@ -524,6 +550,7 @@ impl Worker {
         }
     }
 
+    /// Push to talk pressed: decide once whether it is allowed.
     fn press(&mut self, now: Instant, confirm: Option<Duration>) {
         let fresh = !self.input;
         self.input = true;
@@ -569,6 +596,7 @@ impl Worker {
         }
     }
 
+    /// Push to talk released.
     fn release(&mut self) {
         self.input = false;
         self.denied = false;
@@ -580,6 +608,7 @@ impl Worker {
         }
     }
 
+    /// Give up any claim to talk on shared calls.
     fn unclaim(&self) {
         for node in self.nodes.values() {
             if let State::Active(a) = &node.state {
@@ -590,6 +619,7 @@ impl Worker {
         }
     }
 
+    /// The call of a node that has one.
     fn wire_of(node: &mut Node) -> Option<&mut Wire> {
         match &mut node.state {
             State::Active(a) => Some(&mut a.wire),
@@ -675,6 +705,7 @@ impl Worker {
         }
     }
 
+    /// Unkey whatever is keyed.
     fn unkey(&mut self, now: Instant) {
         if let Some(s) = self.sending.take() {
             if let Some(call) = self.nodes.get_mut(&s.node).and_then(Self::wire_of) {
@@ -728,6 +759,7 @@ impl Worker {
         }
     }
 
+    /// Whether a node's audio should be heard now.
     fn audible(&self, id: u32) -> bool {
         let muted = self.nodes.get(&id).is_none_or(|n| n.spec.muted);
         let keyed = self.sending.as_ref().map(|s| s.node);
@@ -748,6 +780,7 @@ impl Worker {
         }
     }
 
+    /// Place a call to a node, or take a seat on a shared one.
     fn open(&self, spec: &NodeSpec, call_number: u16, now: Instant) -> Result<Active, String> {
         if let Some((trunks, name)) = &self.shared {
             let spec = TrunkSpec { host: spec.host.clone(), port: spec.port, config: spec.config.clone() };
@@ -926,6 +959,7 @@ impl Worker {
         (self.report)(Update::Node(id, Link::Reconnecting(after)));
     }
 
+    /// Tidy up after a call ends, and plan the retry.
     fn ended(&mut self, node: &mut Node, why: String, answered: bool, now: Instant) {
         let id = node.spec.id;
         if node.busy {
@@ -957,6 +991,7 @@ impl Worker {
         }
     }
 
+    /// End one node's call.
     fn disconnect(&mut self, id: u32, now: Instant) {
         if self.sending.as_ref().is_some_and(|s| s.node == id) {
             self.gate.poll(now, false);
@@ -973,6 +1008,7 @@ impl Worker {
         }
     }
 
+    /// Unkey, end every call and stop.
     fn quit(&mut self, now: Instant) {
         self.release();
         let ids: Vec<u32> = self.nodes.keys().copied().collect();

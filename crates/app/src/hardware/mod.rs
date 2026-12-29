@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The RC-28, game controllers and the keyboard PTT, one at a time.
 //!
 //! One thread reads the controller and drives hardware PTT, sending it straight
@@ -21,6 +24,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use crate::config::{Action, Dial, Hardware, Input};
 use rc28::{Arbiter, Buttons, Detent, Leds, Press};
 
+/// Something a hardware control asks the app to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Act(Action),
@@ -62,6 +66,7 @@ pub struct Shared {
     stop: AtomicBool,
 }
 
+/// The handle on the hardware thread: RC-28, game controller and hotkey.
 pub struct Devices {
     pub shared: Arc<Shared>,
     pub events: Receiver<Event>,
@@ -87,6 +92,7 @@ impl Devices {
         Devices { shared, events, keys, hotkey: None, thread: Some(thread) }
     }
 
+    /// Pass new hardware settings to the thread.
     pub fn configure(&self, settings: &Hardware) {
         settings.clone_into(&mut self.shared.settings.lock().unwrap());
     }
@@ -121,6 +127,7 @@ impl Devices {
         self.shared.controllers.lock().unwrap().clone()
     }
 
+    /// How things stand with the chosen device.
     pub fn status(&self) -> Status {
         self.shared.status.lock().unwrap().clone()
     }
@@ -143,11 +150,13 @@ const LOOK_FOR_DEVICE: Duration = Duration::from_secs(2);
 /// Volume per unit of dial movement, on a scale of 0 to 2.
 const VOLUME_STEP: f32 = 0.005;
 
+/// The function given to a controller button.
 fn bound(settings: &Hardware, button: &pad::Button) -> Action {
     let found = settings.controller.iter().find(|b| b.device == button.device && b.button == button.button);
     found.map_or(Action::None, |b| b.action)
 }
 
+/// The hardware thread: find the device, read it and report what was pressed.
 fn run(shared: &Shared, events: &Sender<Event>, wake: impl Fn()) {
     let mut device: Option<port::Opened> = None;
     let mut looked: Option<Instant> = None;

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The main window: a header with three buttons, the nodes, and the talk button.
 
 use asld_client::{Command, Link};
@@ -12,6 +15,7 @@ use crate::{configure, gateway, App, Card, Hold};
 
 const CARD_HEIGHT: f32 = 106.0;
 
+/// Lay out the main window: header, nodes and talk bar.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let header = egui::Frame::new().fill(p.header).inner_margin(egui::Margin::symmetric(16, 10));
@@ -101,6 +105,7 @@ fn top(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// A header button that stays lit while on.
 fn toggle(ui: &mut egui::Ui, p: &Palette, label: &str, on: bool, width: f32) -> egui::Response {
     let mut text = RichText::new(label).font(semibold(14.0));
     let mut fill = ui.visuals().widgets.inactive.bg_fill;
@@ -154,6 +159,7 @@ fn notice(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// The DTMF keypad. It sends to the transmit node.
 fn keypad(app: &mut App, ui: &mut egui::Ui) {
     let enabled = app.selected.is_some_and(|id| app.live[&id].connected());
     let mut send = String::new();
@@ -259,6 +265,7 @@ fn hardware_button(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     }
 }
 
+/// The talk bar at the bottom, with Hardware Control beside it.
 fn main_talk(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let (mut rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), Sense::hover());
@@ -367,11 +374,13 @@ pub fn credit_line(app: &App, ui: &mut egui::Ui) {
     }
 }
 
+/// What shows when there are no nodes, with the credit line under it.
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     start_screen(app, ui);
     ui.vertical_centered(|ui| credit_line(app, ui));
 }
 
+/// The sign-in form, or how to get nodes, according to mode.
 fn start_screen(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     ui.add_space(24.0);
@@ -458,6 +467,7 @@ fn server_strip(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// The multi view: a card for every node shown.
 fn all(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     server_strip(app, ui);
@@ -489,6 +499,7 @@ fn chip(ui: &mut egui::Ui, p: &Palette, rect: Rect, label: &str, on: bool) -> bo
     ui.place(rect, egui::Button::new(text).fill(fill).wrap_mode(egui::TextWrapMode::Extend)).clicked()
 }
 
+/// One node's card: state, meter and buttons.
 fn node_card(app: &mut App, ui: &mut egui::Ui, card: &Card) {
     let p = app.palette();
     let id = card.id;
@@ -698,6 +709,7 @@ fn single_controls(app: &mut App, ui: &mut egui::Ui, card: &Card, cards: &[Card]
     }
 }
 
+/// The single view: the transmit node's display and controls.
 fn single(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let Some(card) = app.selected.and_then(|id| app.card(id)).cloned() else { return };

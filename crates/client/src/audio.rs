@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Microphone and speaker at 8 kHz, plus a test tone and courtesy tone.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -24,6 +27,7 @@ struct Mixer {
 }
 
 impl Mixer {
+    /// The next sample: every source mixed at its own level, with tones on top.
     fn next(&mut self) -> i16 {
         let mut sum = 0.0;
         for (streams, gain) in self.sources.values_mut() {
@@ -83,6 +87,7 @@ impl Remote {
 const CUSHION: usize = 640;
 const MIC_LIMIT: usize = 2400;
 
+/// The sound devices, or a stand-in for them, as the engine sees them.
 pub struct Audio {
     mic: Queue,
     /// Set for a remote microphone.
@@ -140,10 +145,12 @@ impl Audio {
         }
     }
 
+    /// A warning about the devices, such as a missing microphone.
     pub fn note(&self) -> Option<&str> {
         self.note.as_deref()
     }
 
+    /// Throw away sound captured before now.
     pub fn discard_mic(&self) {
         self.mic.lock().unwrap().clear();
         if let Some((running, _)) = &self.remote {
@@ -196,6 +203,7 @@ impl Audio {
         streams[0].adapt();
     }
 
+    /// Set the receive volume.
     pub fn set_volume(&self, volume: f32) {
         self.mixer.lock().unwrap().volume = volume.clamp(0.0, 2.0);
     }
@@ -221,12 +229,14 @@ impl Audio {
         self.queue(source, 1, samples);
     }
 
+    /// Add received samples to one source's buffer.
     fn queue(&self, source: u32, stream: usize, samples: &[i16]) {
         if let Some((streams, _)) = self.mixer.lock().unwrap().sources.get_mut(&source) {
             streams[stream].push(samples);
         }
     }
 
+    /// Forget a source.
     pub fn remove(&self, source: u32) {
         self.mixer.lock().unwrap().sources.remove(&source);
     }
@@ -243,6 +253,7 @@ impl Audio {
         !self.mixer.lock().unwrap().tones.is_empty()
     }
 
+    /// Start or stop the talk deny tone.
     pub fn set_deny(&self, on: bool) {
         self.mixer.lock().unwrap().deny = on;
     }
@@ -272,6 +283,7 @@ mod device {
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+    /// The names of the microphones and speakers present.
     pub fn names() -> (Vec<String>, Vec<String>) {
         let host = cpal::default_host();
         let inputs = host.input_devices().ok().into_iter().flatten().filter_map(|d| d.name().ok()).collect();
@@ -302,6 +314,7 @@ mod device {
         (streams, problems)
     }
 
+    /// The device with this name, or else the default, noting why.
     fn pick(
         named: Option<&str>,
         mut all: impl Iterator<Item = cpal::Device>,
@@ -317,6 +330,7 @@ mod device {
         Ok(default.ok_or("none found")?)
     }
 
+    /// Open the speaker and have it play the mixer.
     fn speaker(mixer: Arc<Mutex<Mixer>>, name: Option<&str>, problems: &mut Vec<String>) -> Result<cpal::Stream> {
         let host = cpal::default_host();
         let out = pick(name, host.output_devices()?, host.default_output_device(), problems)?;
@@ -331,6 +345,7 @@ mod device {
         Ok(stream)
     }
 
+    /// Open the microphone and have it fill the queue with 8 kHz audio.
     fn microphone(mic: Queue, name: Option<&str>, problems: &mut Vec<String>) -> Result<cpal::Stream> {
         let host = cpal::default_host();
         let device = pick(name, host.input_devices()?, host.default_input_device(), problems)?;
@@ -345,6 +360,7 @@ mod device {
         Ok(stream)
     }
 
+    /// Build the output stream for the device's sample type.
     fn output<T>(device: &cpal::Device, config: &cpal::StreamConfig, mixer: Arc<Mutex<Mixer>>) -> Result<cpal::Stream>
     where
         T: SizedSample + FromSample<i16>,
@@ -365,6 +381,7 @@ mod device {
         )?)
     }
 
+    /// Build the input stream for the device's sample type.
     fn input<T>(device: &cpal::Device, config: &cpal::StreamConfig, queue: Queue) -> Result<cpal::Stream>
     where
         T: SizedSample,

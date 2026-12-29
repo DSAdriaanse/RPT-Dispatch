@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Push a tag such as v0.9.0-beta.1, or publish a release with that new tag on
 # GitHub, to build and attach that version.
 name: release

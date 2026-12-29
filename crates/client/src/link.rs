@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A front end's connection through a gateway rather than to the nodes itself.
 //! It presents the same [`Engine`] the direct connections do, so controls and
 //! hardware work unchanged; the gateway keys, scans and mixes, and this carries
@@ -37,6 +40,7 @@ const PTT_TAIL: Duration = Duration::from_millis(150);
 /// Hardware PTT unkeys unless confirmed this often.
 const HARDWARE_HOLD: Duration = Duration::from_millis(500);
 
+/// Where to sign in, and as whom.
 #[derive(Debug, Clone)]
 pub struct Gateway {
     pub host: String,
@@ -62,6 +66,7 @@ pub struct RemoteNode {
     pub scan: bool,
 }
 
+/// News from the gateway link.
 #[derive(Debug, Clone)]
 pub enum Event {
     /// Signed in. Replaces anything said before: connect afresh.
@@ -121,6 +126,7 @@ struct Ptt {
 }
 
 impl Ptt {
+    /// Note what a command says about push to talk.
     fn command(&mut self, command: &Command, now: Instant) {
         match command {
             Command::Press(hold) => self.screen = Some(hold.map(|h| now + h)),
@@ -131,6 +137,7 @@ impl Ptt {
         }
     }
 
+    /// Whether anything is holding push to talk now.
     fn down(&mut self, now: Instant) -> bool {
         if self.screen.is_some_and(|until| until.is_some_and(|t| now >= t)) {
             self.screen = None;
@@ -142,6 +149,7 @@ impl Ptt {
     }
 }
 
+/// Why a connection to the gateway could not be made.
 enum Failure {
     Untrusted { fingerprint: String, changed: bool },
     MustChange(Option<String>),
@@ -149,6 +157,7 @@ enum Failure {
     Lost(String),
 }
 
+/// A failure worth trying again.
 fn lost(e: impl std::fmt::Display) -> Failure {
     Failure::Lost(e.to_string())
 }
@@ -163,6 +172,7 @@ enum Ending {
 
 type Socket = WebSocket<StreamOwned<ClientConnection, TcpStream>>;
 
+/// The link's thread: signs in, relays and reconnects.
 struct Worker {
     gateway: Gateway,
     start: Start,
@@ -181,16 +191,19 @@ struct Worker {
 }
 
 impl Worker {
+    /// Send an update to the interface and wake it.
     fn report(&self, update: Update) {
         let _ = self.updates.send(update);
         (self.wake)();
     }
 
+    /// Send a link event to the interface and wake it.
     fn event(&self, event: Event) {
         let _ = self.events.send(event);
         (self.wake)();
     }
 
+    /// Sign in, serve until the connection ends, wait and repeat.
     fn run(&mut self) {
         let mut delay = 2;
         loop {
@@ -365,6 +378,7 @@ impl Worker {
         })
     }
 
+    /// Relay commands, audio and news while connected.
     fn serve(&mut self, mut socket: Socket) -> Ending {
         let mut heard = Instant::now();
         let mut said_down = None::<Instant>;
@@ -456,6 +470,7 @@ impl Worker {
         }
     }
 
+    /// Turn one command into messages for the gateway.
     fn command(&mut self, command: Command, socket: &mut Socket, now: Instant) {
         match command {
             Command::Connect(spec) => {
@@ -498,6 +513,7 @@ impl Worker {
         }
     }
 
+    /// Open the sound devices if they are not open.
     fn open_audio(&mut self) {
         if self.audio.is_some() {
             return;
@@ -511,6 +527,7 @@ impl Worker {
         self.audio = Some(audio);
     }
 
+    /// Turn one message from the gateway into updates.
     fn message(&mut self, m: &Value) {
         let id = m["id"].as_u64().map(|id| id as u32);
         let text = |key: &str| m[key].as_str().unwrap_or_default().to_string();
@@ -562,11 +579,13 @@ impl Worker {
     }
 }
 
+/// Queue one JSON message.
 fn send(socket: &mut Socket, value: Value) {
     // A failure shows up at the next flush or read.
     let _ = socket.write(Message::Text(value.to_string().into()));
 }
 
+/// The user's choices in the gateway's terms.
 fn options_message(o: &Options) -> Value {
     let (mode, dwell, stay) = match o.scan_resume {
         Resume::Never => ("seek", 3, 5),
@@ -586,6 +605,7 @@ fn options_message(o: &Options) -> Value {
     })
 }
 
+/// Read the node list the gateway greets us with.
 fn signed_in(brand: String, hello: &Value) -> Event {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -609,6 +629,7 @@ fn signed_in(brand: String, hello: &Value) -> Event {
     Event::SignedIn { brand, nodes, zones }
 }
 
+/// The parts of an HTTP reply that are used.
 struct Answer {
     status: u16,
     /// The session, as `asld=...`.
@@ -617,6 +638,7 @@ struct Answer {
 }
 
 impl Answer {
+    /// Pick those parts out of a reply.
     fn parse(reply: &[u8]) -> Option<Answer> {
         let split = reply.windows(4).position(|w| w == b"\r\n\r\n")?;
         let head = String::from_utf8_lossy(&reply[..split]);
@@ -647,6 +669,7 @@ struct Pinned {
 }
 
 impl Pinned {
+    /// A certificate check that accepts public authorities or the trusted fingerprint.
     fn new(
         provider: &Arc<CryptoProvider>,
         pin: Option<String>,

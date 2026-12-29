@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The configure dialog: servers and their nodes, audio, tones and telemetry,
 //! general choices and the log.
 
@@ -10,6 +13,7 @@ use crate::theme::{semibold, Condition, Palette};
 use crate::{set_on_top, theme, App};
 use global_hotkey::hotkey::HotKey;
 
+/// The pages of the configure window.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Connection,
@@ -23,6 +27,7 @@ pub enum Tab {
     Log,
 }
 
+/// The identity of the configure window, for sending it commands.
 pub fn viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("configure")
 }
@@ -100,10 +105,12 @@ pub fn pick_file(app: &mut App) {
     }
 }
 
+/// Small grey explanatory text.
 fn note(ui: &mut egui::Ui, p: &Palette, text: &str) {
     ui.label(RichText::new(text).size(12.0).color(p.muted));
 }
 
+/// A section heading.
 fn heading(ui: &mut egui::Ui, p: &Palette, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).font(semibold(14.0)).color(p.text));
@@ -160,6 +167,7 @@ fn server_box(app: &mut App, ui: &mut egui::Ui, id: &str) {
         .show_index(ui, &mut app.editing, names.len(), |i| names.get(i).cloned().unwrap_or_default());
 }
 
+/// Servers page: logins, per-server settings and each server's nodes.
 fn servers(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     if !app.message.is_empty() {
@@ -297,6 +305,7 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Zones page: which nodes belong to each zone.
 fn zones(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     note(
@@ -380,6 +389,7 @@ fn zones(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Provisioning page: import and export of node files.
 fn provisioning(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     if !app.message.is_empty() {
@@ -410,6 +420,7 @@ fn save_file(app: &mut App) {
     app.record(app.message.clone());
 }
 
+/// A labelled sound device picker. Returns whether the choice changed.
 fn device_box(ui: &mut egui::Ui, label: &str, chosen: &mut Option<String>, devices: &[String]) -> bool {
     let before = chosen.clone();
     ui.label(label);
@@ -426,6 +437,7 @@ fn device_box(ui: &mut egui::Ui, label: &str, chosen: &mut Option<String>, devic
     *chosen != before
 }
 
+/// Audio page: devices, volume, ducking and what is muted while talking.
 fn sound(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     // A gateway link takes new devices at once.
@@ -480,6 +492,7 @@ fn sound(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Tones and telemetry page: the tones heard locally, and MDC1200.
 fn tones(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     heading(ui, &p, "Tones you hear (all servers)");
@@ -529,6 +542,7 @@ fn tones(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Hardware page: pick one input and set it up.
 fn hardware(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let status = app.devices.status();
@@ -562,6 +576,7 @@ fn hardware(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// RC-28 settings: sole use, the dial and the F buttons.
 fn rc28(app: &mut App, ui: &mut egui::Ui, status: Status) -> bool {
     let p = app.palette();
     let mut changed = false;
@@ -612,6 +627,7 @@ fn rc28(app: &mut App, ui: &mut egui::Ui, status: Status) -> bool {
     changed
 }
 
+/// Game controller settings: the list of buttons and their functions.
 fn controller(app: &mut App, ui: &mut egui::Ui, status: Status) -> bool {
     let p = app.palette();
     let mut changed = false;
@@ -662,6 +678,7 @@ fn controller(app: &mut App, ui: &mut egui::Ui, status: Status) -> bool {
     changed
 }
 
+/// Keyboard PTT settings: record or clear the hotkey.
 fn keyboard(app: &mut App, ui: &mut egui::Ui) -> bool {
     let p = app.palette();
     let mut changed = false;
@@ -696,6 +713,7 @@ fn keyboard(app: &mut App, ui: &mut egui::Ui) -> bool {
     changed
 }
 
+/// A drop-down of button functions. Returns whether the choice changed.
 fn action(ui: &mut egui::Ui, id: (&str, &str), value: &mut Action) -> bool {
     let before = *value;
     egui::ComboBox::from_id_salt(id).width(140.0).height(360.0).selected_text(value.name()).show_ui(ui, |ui| {
@@ -721,6 +739,7 @@ fn typed_hotkey(ui: &egui::Ui) -> Option<String> {
     })
 }
 
+/// A stored hotkey as a person would write it.
 fn pretty(text: &str) -> String {
     text.replace("control", "Ctrl").replace("alt", "Alt").replace("shift", "Shift")
 }
@@ -753,6 +772,7 @@ where
     *value != before
 }
 
+/// General page: start-up, appearance, scanning and the About text.
 fn general(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let mut changed = ui.checkbox(&mut app.config.connect_on_start, "Connect on startup").changed();
@@ -820,6 +840,7 @@ fn about(ui: &mut egui::Ui, p: &Palette) {
     ui.hyperlink_to("Source and licence", asld_core::SOURCE);
 }
 
+/// Log page: recent events and the diagnostic log switch.
 fn log(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     let idle = !app.engine_running();

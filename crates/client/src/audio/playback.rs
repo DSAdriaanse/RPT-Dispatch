@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Per-source jitter buffering, and a windowed-sinc low-pass that converts
 //! 8 kHz audio to the speaker's rate.
 
@@ -26,6 +29,7 @@ pub struct Jitter {
 }
 
 impl Jitter {
+    /// Add received samples.
     pub fn push(&mut self, samples: &[i16]) {
         // It ran dry and more of the same sound turned up: too little in hand.
         if let (Some(target), Some(dry)) = (self.target, self.dry_for.take()) {
@@ -46,12 +50,14 @@ impl Jitter {
         self.target = Some(960);
     }
 
+    /// Drop everything held.
     pub fn clear(&mut self) {
         self.queue.clear();
         self.playing = false;
         self.waited = 0;
     }
 
+    /// The next sample to play, or silence while filling.
     pub fn next(&mut self) -> i16 {
         let held = self.target.unwrap_or(PREFILL);
         if !self.playing {
@@ -86,6 +92,7 @@ pub struct Resampler {
 
 #[cfg(any(feature = "audio", test))]
 impl Resampler {
+    /// A converter from 8 kHz to the speaker's rate.
     pub fn new(rate: u32) -> Self {
         Resampler { rate, acc: 0, history: [0.0; TAPS] }
     }

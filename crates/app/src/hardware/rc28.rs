@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The Icom RC-28's reports, and the rules for its controls and for hardware PTT.
 //! Nothing here touches a device, so all of it can be tested.
 //!
@@ -13,6 +16,7 @@ pub const PRODUCT: u16 = 0x001E;
 /// How long an F button is down before it counts as held.
 pub const LONG_PRESS: Duration = Duration::from_secs(1);
 
+/// What one RC-28 report says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Report {
     /// Positive clockwise; 0 when the dial is still.
@@ -21,6 +25,7 @@ pub struct Report {
     pub f: [bool; 2],
 }
 
+/// Read an RC-28 input report.
 pub fn parse(data: &[u8]) -> Option<Report> {
     let [1, speed, _, direction, _, buttons, ..] = *data else { return None };
     let sign = match direction {
@@ -50,6 +55,7 @@ pub fn led_report(leds: Leds) -> [u8; 33] {
     report
 }
 
+/// A short press or a one second hold of F1 or F2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     Short(usize),

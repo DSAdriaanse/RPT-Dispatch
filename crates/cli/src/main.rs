@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Command-line client for one node: audio both ways, keying and DTMF.
 
 use std::io::BufRead;
@@ -14,6 +17,7 @@ The password is read from ASLD_SECRET, or typed at a hidden prompt.
 --log writes every signaling frame to FILE, without the password.
 --voice-keyed goes back to judging traffic from the audio alone.";
 
+/// The command line's options.
 struct Args {
     host: String,
     port: u16,
@@ -25,6 +29,7 @@ struct Args {
     explicit_key: bool,
 }
 
+/// Read the options; `None` if they cannot be understood.
 fn parse() -> Option<Args> {
     let mut it = std::env::args().skip(1);
     let (mut host, mut user, mut node, mut context) = (None, None, None, None);
@@ -62,6 +67,7 @@ fn main() {
     }
 }
 
+/// Connect to the node, then key, send DTMF or quit as typed.
 fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let secret = match std::env::var("ASLD_SECRET") {
         Ok(s) => s,

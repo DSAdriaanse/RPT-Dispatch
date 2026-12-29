@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One signed-in page: an engine of its own, with the browser as its
 //! microphone, speaker and controls.
 //!
@@ -17,6 +20,7 @@ use serde_json::{json, Value};
 use crate::store::{node_key, Access, Data, User};
 use crate::web::{trunk_spec, App};
 
+/// Messages from a page.
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Request {
@@ -59,6 +63,7 @@ enum Request {
     },
 }
 
+/// A page's listening and transmitting choices.
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct Settings {
@@ -80,6 +85,7 @@ struct Settings {
 }
 
 impl Settings {
+    /// Those choices in the engine's terms.
     fn options(&self) -> Options {
         let usual = Options::default();
         Options {
@@ -114,6 +120,7 @@ struct View {
     hello: Value,
 }
 
+/// The nodes and zones one user is allowed, numbered for the page.
 fn view(data: &Data, user: &User) -> View {
     let mut specs = BTreeMap::new();
     let mut nodes = Vec::new();
@@ -163,6 +170,7 @@ fn view(data: &Data, user: &User) -> View {
     View { specs, keys, hello }
 }
 
+/// A call's state as sent to the page.
 fn link(link: &Link) -> Value {
     match link {
         Link::Connecting => json!({ "state": "connecting" }),
@@ -172,6 +180,7 @@ fn link(link: &Link) -> Value {
     }
 }
 
+/// An engine update as sent to the page.
 fn message(update: &Update) -> Value {
     match update {
         Update::Node(id, state) => json!({ "t": "link", "id": id, "link": link(state) }),
@@ -187,6 +196,7 @@ fn message(update: &Update) -> Value {
     }
 }
 
+/// Send one message; false if the page has gone.
 async fn send(socket: &mut WebSocket, value: &Value) -> bool {
     socket.send(Message::Text(value.to_string().into())).await.is_ok()
 }
@@ -202,6 +212,7 @@ fn off(data: &Data, keys: &BTreeMap<u32, String>) -> Vec<u32> {
 struct Online(Arc<App>, String);
 
 impl Online {
+    /// Count a user's console as open until this is dropped.
     fn new(app: Arc<App>, name: String) -> Online {
         *app.live.lock().unwrap().entry(name.clone()).or_default() += 1;
         Online(app, name)
@@ -216,6 +227,7 @@ impl Drop for Online {
     }
 }
 
+/// Serve one open console until it closes or the settings change.
 pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
     let _online = Online::new(app.clone(), user.name.clone());
     let revision = app.revision.load(Ordering::SeqCst);

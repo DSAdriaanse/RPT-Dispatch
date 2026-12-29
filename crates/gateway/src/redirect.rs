@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One port for both: a browser that arrives over plain HTTP is sent to HTTPS.
 
 use std::future::Future;
@@ -15,6 +18,7 @@ const HANDSHAKE: u8 = 0x16;
 const PATIENCE: Duration = Duration::from_secs(10);
 const LARGEST_REQUEST: usize = 8192;
 
+/// A listener that serves TLS, and redirects plain HTTP to it.
 #[derive(Clone)]
 pub struct HttpsOnly(pub RustlsAcceptor);
 
@@ -41,6 +45,7 @@ where
     }
 }
 
+/// Answer a plain HTTP request with where to go instead.
 async fn redirect(stream: &mut TcpStream) -> io::Result<()> {
     let mut request = Vec::new();
     let mut part = [0u8; 1024];

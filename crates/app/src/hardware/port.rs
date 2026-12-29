@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Open the RC-28 and exchange reports, taking sole use of it where the system
 //! allows that.
 
@@ -116,6 +119,7 @@ mod system {
     // SAFETY: the handles belong to this value alone and may move with it.
     unsafe impl Send for Port {}
 
+    /// Treat an overlapped Windows call that is still under way as success.
     fn pending_or_done(ok: i32) -> io::Result<()> {
         let error = io::Error::last_os_error();
         if ok != 0 || error.raw_os_error() == Some(ERROR_IO_PENDING as i32) {

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Everything the gateway keeps, in one file: node servers, zones and users.
 
 use chrono::{Days, NaiveDate};
@@ -14,6 +17,7 @@ pub const DEFAULT_ADMIN: &str = "admin";
 pub const DEFAULT_PASSWORD: &str = "admin";
 pub const MIN_PASSWORD: usize = 8;
 
+/// Everything the gateway keeps, stored as gateway.json.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
@@ -29,6 +33,7 @@ pub struct Data {
 
 pub const LOG_DAYS: u32 = 7;
 
+/// A repeater server, its login and its nodes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Server {
@@ -62,6 +67,7 @@ impl Default for Server {
     }
 }
 
+/// One node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
@@ -79,6 +85,7 @@ impl Default for Node {
     }
 }
 
+/// A named set of nodes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Zone {
@@ -87,6 +94,7 @@ pub struct Zone {
     pub nodes: Vec<String>,
 }
 
+/// What a user may do on a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
@@ -94,6 +102,7 @@ pub enum Access {
     Talk,
 }
 
+/// A gateway account. Only a hash of the password is kept.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct User {
@@ -119,6 +128,7 @@ impl User {
     }
 }
 
+/// Combine a node's own access with the access given to all nodes.
 trait MaxByRank {
     fn max_by_rank(self, other: Self) -> Option<Access>;
 }
@@ -130,6 +140,7 @@ impl MaxByRank for Option<&Access> {
     }
 }
 
+/// The name access rights and zones know a node by.
 pub fn node_key(server: &Server, node: &Node) -> String {
     format!("{}:{}/{}", server.host.trim().to_ascii_lowercase(), server.port, node.number.trim())
 }
@@ -182,22 +193,26 @@ impl Data {
         self.users.iter().any(|u| u.admin && !u.disabled)
     }
 
+    /// Find a user, ignoring case.
     pub fn user(&self, name: &str) -> Option<&User> {
         self.users.iter().find(|u| u.name.eq_ignore_ascii_case(name))
     }
 }
 
+/// Random bytes from the operating system.
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).expect("the system's random numbers");
     bytes
 }
 
+/// Hash a password with Argon2 and a fresh salt.
 pub fn hash(password: &str) -> String {
     let salt = SaltString::encode_b64(&random::<16>()).expect("16 bytes is a valid salt");
     Argon2::default().hash_password(password.as_bytes(), &salt).expect("hashing").to_string()
 }
 
+/// Check a password against a stored hash.
 pub fn verify(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash).is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
 }
@@ -215,6 +230,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 const LOG_LINES: usize = 500;
 
+/// The name of one day's log file.
 fn log_name(date: NaiveDate) -> String {
     format!("activity-{}.log", date.format("%Y-%m-%d"))
 }
@@ -258,6 +274,7 @@ fn image_kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The settings folder: accounts, nodes, logo and logs.
 pub struct Store {
     folder: PathBuf,
     data: Mutex<Data>,
@@ -313,6 +330,7 @@ impl Store {
         Ok(store)
     }
 
+    /// Look at the settings.
     pub fn read<T>(&self, look: impl FnOnce(&Data) -> T) -> T {
         look(&self.data.lock().unwrap())
     }
@@ -328,10 +346,12 @@ impl Store {
         Ok(result)
     }
 
+    /// Where the uploaded logo is kept.
     fn logo_path(&self) -> PathBuf {
         self.folder.join("logo")
     }
 
+    /// Where the home screen icon is kept.
     fn icon_path(&self) -> PathBuf {
         self.folder.join("icon.png")
     }
@@ -341,6 +361,7 @@ impl Store {
         std::fs::read(self.icon_path()).ok()
     }
 
+    /// Keep a new home screen icon.
     pub fn set_icon(&self, bytes: &[u8]) -> Result<(), String> {
         if image_kind(bytes) != Some("image/png") {
             return Err("The icon must be a PNG".into());
@@ -421,6 +442,7 @@ impl Store {
         }
     }
 
+    /// How many days of logs are kept.
     pub fn log_days(&self) -> u32 {
         self.read(|d| d.log_days.unwrap_or(LOG_DAYS))
     }
@@ -443,6 +465,7 @@ impl Store {
         self.recent.lock().unwrap().retain(|line| line.get(..10).is_some_and(|d| d >= oldest.as_str()));
     }
 
+    /// The latest log lines, oldest first.
     pub fn recent(&self) -> Vec<String> {
         self.recent.lock().unwrap().iter().cloned().collect()
     }

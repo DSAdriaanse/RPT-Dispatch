@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! ASL Dispatch gateway: user accounts and a web client in front of the nodes.
 //!
 //! Run it and browse to it. Everything else is set up on the web page.
@@ -35,6 +38,7 @@ It runs in this terminal with no window, so it suits a server. Stop it with
 Ctrl+C.
 ";
 
+/// The gateway's command line options.
 struct Args {
     listen: SocketAddr,
     data: PathBuf,
@@ -44,6 +48,7 @@ struct Args {
     import: Option<PathBuf>,
 }
 
+/// Read the command line, or return the help text.
 fn arguments() -> Result<Args, String> {
     let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("asld-gateway-data")));
     let mut args = Args {
@@ -88,6 +93,7 @@ async fn certificate(folder: &std::path::Path) -> Result<RustlsConfig, String> {
     RustlsConfig::from_pem_file(cert, key).await.map_err(|e| format!("certificate: {e}"))
 }
 
+/// The certificate's SHA-256 fingerprint, for users to compare.
 fn fingerprint(folder: &std::path::Path) -> Option<String> {
     use rustls::pki_types::pem::PemObject;
     let der = rustls::pki_types::CertificateDer::from_pem_file(folder.join("cert.pem")).ok()?;
@@ -111,6 +117,7 @@ async fn stopped() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// Open the settings and serve until stopped.
 async fn run(args: Args) -> Result<(), String> {
     let mut store = store::Store::open(args.data.clone())?;
     store.record_audio(args.record_audio);
@@ -201,6 +208,7 @@ fn fine_timer() {
     }
 }
 
+/// Set up and run.
 #[tokio::main]
 async fn main() {
     // The other provider needs a C toolchain to build on Windows.

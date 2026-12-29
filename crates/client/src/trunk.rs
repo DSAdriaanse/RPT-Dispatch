@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One call to each node, shared by everyone on the gateway.
 //!
 //! The node sees a single caller. Members come and go, hear what it sends, and
@@ -29,6 +32,7 @@ pub struct TrunkSpec {
 type Key = (String, u16, String, String, String);
 
 impl TrunkSpec {
+    /// What makes two calls the same: server, login and node.
     fn key(&self) -> Key {
         let c = &self.config;
         (self.host.clone(), self.port, c.username.clone(), c.secret.clone(), c.node.clone())
@@ -46,17 +50,20 @@ pub enum LineEvent {
     Down(String, u64),
 }
 
+/// A shared call and its socket.
 struct Active {
     call: Call,
     socket: UdpSocket,
     answered: bool,
 }
 
+/// One user's place on a shared call.
 struct Seat {
     name: String,
     events: Sender<LineEvent>,
 }
 
+/// One shared call and everyone on it.
 struct Trunk {
     spec: TrunkSpec,
     /// Stays up with nobody on it.
@@ -79,6 +86,7 @@ struct Trunk {
 }
 
 impl Trunk {
+    /// A trunk with no call yet.
     fn new(spec: TrunkSpec, now: Instant) -> Trunk {
         Trunk {
             spec,
@@ -97,16 +105,19 @@ impl Trunk {
         }
     }
 
+    /// Whether the call is up.
     fn up(&self) -> bool {
         self.call.as_ref().is_some_and(|a| a.call.is_up())
     }
 
+    /// Tell every seat, except perhaps one.
     fn tell(&self, event: &LineEvent, except: Option<u64>) {
         for (_, seat) in self.seats.iter().filter(|(&id, _)| Some(id) != except) {
             let _ = seat.events.send(event.clone());
         }
     }
 
+    /// Key the call, if this seat has the floor.
     fn set_keyed(&mut self, id: u64, keyed: bool, now: Instant) {
         if self.talker.is_none_or(|(holder, _)| holder != id) || self.keyed == keyed {
             return;
@@ -121,6 +132,7 @@ impl Trunk {
         self.tell(&LineEvent::Call(Event::RemoteKeyed(keyed || self.busy)), Some(id));
     }
 
+    /// Release the floor if this seat holds it.
     fn give_up_floor(&mut self, id: u64, now: Instant) {
         if self.talker.is_some_and(|(holder, _)| holder == id) {
             self.set_keyed(id, false, now);
@@ -128,6 +140,7 @@ impl Trunk {
         }
     }
 
+    /// End the call.
     fn hangup(&mut self, now: Instant) {
         if let Some(mut active) = self.call.take() {
             active.call.hangup(now);
@@ -158,6 +171,7 @@ fn flush(active: &mut Active) -> bool {
     voice
 }
 
+/// Place the call to the node.
 fn dial(spec: &TrunkSpec, number: u16, now: Instant) -> Result<Active, String> {
     let server = (spec.host.as_str(), spec.port)
         .to_socket_addrs()
@@ -171,6 +185,7 @@ fn dial(spec: &TrunkSpec, number: u16, now: Instant) -> Result<Active, String> {
     Ok(Active { call: Call::new(spec.config.clone(), number, now), socket, answered: false })
 }
 
+/// Every shared call.
 #[derive(Default)]
 struct State {
     trunks: BTreeMap<Key, Trunk>,
@@ -181,6 +196,7 @@ struct State {
 }
 
 impl State {
+    /// Dial, retry, read and time out the calls.
     fn service(&mut self, now: Instant) {
         // One login at a time per server: Asterisk can limit how many it will
         // have waiting for one user.
@@ -274,6 +290,7 @@ impl Default for Trunks {
     }
 }
 
+/// The thread that runs the calls while anything still wants them.
 fn run(state: Weak<Mutex<State>>) {
     while let Some(state) = state.upgrade() {
         state.lock().unwrap().service(Instant::now());
@@ -356,15 +373,18 @@ pub struct Member {
 }
 
 impl Member {
+    /// Run something against this seat's trunk.
     fn with<T: Default>(&self, run: impl FnOnce(&mut Trunk, u64) -> T) -> T {
         let mut state = self.state.lock().unwrap();
         state.trunks.get_mut(&self.key).map(|t| run(t, self.id)).unwrap_or_default()
     }
 
+    /// The next piece of news for this seat.
     pub fn poll_event(&self) -> Option<LineEvent> {
         self.events.try_recv().ok()
     }
 
+    /// Whether the shared call is up.
     pub fn is_up(&self) -> bool {
         self.with(|t, _| t.up())
     }
@@ -406,10 +426,12 @@ impl Member {
         });
     }
 
+    /// Key or unkey, if this seat may.
     pub fn set_keyed(&self, keyed: bool) {
         self.with(|t, id| t.set_keyed(id, keyed, Instant::now()));
     }
 
+    /// Send audio, if this seat is the one keyed.
     pub fn send_voice(&self, ulaw: &[u8]) {
         self.with(|t, id| {
             if !t.keyed || t.talker.is_none_or(|(holder, _)| holder != id) {

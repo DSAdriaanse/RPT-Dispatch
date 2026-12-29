@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Tests of one IAX2 call, playing the server's side by hand.
+
 use std::time::{Duration, Instant};
 
 use asld_core::wire::{self, control, iax, ie, Full, Packet};

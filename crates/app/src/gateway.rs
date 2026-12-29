@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Gateway mode: sign in to a gateway and take the servers, nodes and zones
 //! from it. The direct settings are set aside untouched meanwhile.
 
@@ -19,6 +22,7 @@ pub struct Direct {
     transmit: Option<String>,
 }
 
+/// What the app keeps about its gateway while it runs.
 #[derive(Default)]
 pub struct State {
     pub events: Option<Receiver<Event>>,
@@ -77,11 +81,13 @@ fn unstated_port(host: &str, secure: bool) -> u16 {
     }
 }
 
+/// The keychain entry for one user on one gateway.
 fn account(user: &str, host: &str, port: u16) -> String {
     format!("gateway:{user}@{host}:{port}")
 }
 
 impl App {
+    /// Whether the app is working through a gateway rather than calling nodes itself.
     pub fn gateway_mode(&self) -> bool {
         self.config.mode == Mode::Gateway
     }
@@ -134,6 +140,7 @@ impl App {
         }
     }
 
+    /// Drop the gateway and put the direct settings back.
     fn leave_gateway(&mut self) {
         self.drop_link();
         let _ = self.settings_to_save();
@@ -145,6 +152,7 @@ impl App {
         self.gateway = State::default();
     }
 
+    /// Switch between direct and gateway modes. Refused while talking.
     pub fn set_mode(&mut self, ctx: &egui::Context, mode: Mode) {
         if mode == self.config.mode || self.holding.is_some() || self.transmitting.is_some() {
             return;
@@ -166,6 +174,7 @@ impl App {
         self.dirty = true;
     }
 
+    /// Forget every node on screen and its state.
     fn clear_nodes(&mut self) {
         self.ids.clear();
         self.live.clear();
@@ -173,6 +182,7 @@ impl App {
         (self.selected, self.offer, self.scan_on) = (None, None, None);
     }
 
+    /// Close the link to the gateway, if there is one.
     fn drop_link(&mut self) {
         self.end_engine();
         self.gateway.events = None;
@@ -239,6 +249,7 @@ impl App {
         self.dirty = true;
     }
 
+    /// Act on whatever the gateway link has reported since last frame.
     pub fn drain_link(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.gateway.events.as_ref().and_then(|e| e.try_recv().ok()) {
             match event {
@@ -276,6 +287,7 @@ impl App {
         }
     }
 
+    /// Clear the gateway's nodes so that the sign-in screen shows.
     fn hide_nodes(&mut self) {
         let _ = self.settings_to_save();
         self.config.servers.clear();

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! ASL Dispatch: the desktop app.
 
 // No console window behind the app on Windows.
@@ -28,6 +31,7 @@ const KEYCHAIN_SERVICE: &str = "asl-dispatch";
 const WIDTH: f32 = 440.0;
 const FULL_HEIGHT: f32 = 780.0;
 
+/// Open the main window and run until it is closed.
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -66,6 +70,7 @@ impl Live {
         matches!(self.link, Some(Link::Connecting | Link::Connected | Link::Reconnecting(_)))
     }
 
+    /// Whether the call to the node is up.
     pub fn connected(&self) -> bool {
         self.link == Some(Link::Connected)
     }
@@ -78,6 +83,7 @@ pub struct Hold {
     pub on_card: bool,
 }
 
+/// The whole program's state: settings, nodes, the engine and the windows.
 pub struct App {
     pub config: Config,
     /// By keychain account. Held in memory; never written to the settings.
@@ -123,11 +129,13 @@ pub struct App {
     pub gateway: gateway::State,
 }
 
+/// The system keychain entry for an account.
 fn keychain(account: &str) -> Result<keyring::Entry, keyring::Error> {
     keyring::Entry::new(KEYCHAIN_SERVICE, account)
 }
 
 impl App {
+    /// Load the settings and set up fonts, theme, hardware and, in gateway mode, sign in.
     fn new(ctx: &egui::Context) -> Self {
         let (config, warning) = Config::load();
         theme::fonts(ctx);
@@ -183,6 +191,7 @@ impl App {
         app
     }
 
+    /// Fetch remembered passwords from the keychain.
     pub fn load_passwords(&mut self) {
         for server in &self.config.servers {
             let account = server.account();
@@ -194,6 +203,7 @@ impl App {
         }
     }
 
+    /// Remove a password from the keychain.
     pub fn forget_password(&mut self, account: &str) {
         let _ = keychain(account).and_then(|e| e.delete_credential());
         self.stored.remove(account);
@@ -218,10 +228,12 @@ impl App {
         }
     }
 
+    /// The card with this id.
     pub fn card(&self, id: u32) -> Option<&Card> {
         self.cards.iter().find(|c| c.id == id)
     }
 
+    /// A node's number and name.
     pub fn title(&self, id: u32) -> String {
         self.card(id).map_or_else(String::new, |c| {
             let node = &self.config.servers[c.server].nodes[c.node];
@@ -229,6 +241,7 @@ impl App {
         })
     }
 
+    /// Add a timestamped line to the on-screen log.
     pub fn record(&mut self, text: impl Into<String>) {
         let line = format!("{}  {}", chrono::Local::now().format("%H:%M:%S"), text.into());
         self.events.push_back(line);
@@ -237,10 +250,12 @@ impl App {
         }
     }
 
+    /// The on-screen log, oldest first.
     pub fn events(&self) -> impl Iterator<Item = &String> {
         self.events.iter()
     }
 
+    /// What the engine needs to know to work one node.
     fn spec(&self, card: &Card) -> NodeSpec {
         let server = &self.config.servers[card.server];
         let node = &server.nodes[card.node];
@@ -269,6 +284,7 @@ impl App {
         }
     }
 
+    /// The listening and transmitting choices to give the engine.
     fn options(&self) -> Options {
         let c = &self.config;
         Options {
@@ -293,6 +309,7 @@ impl App {
         }
     }
 
+    /// The running engine, starting it if there is none.
     fn start_engine(&mut self, ctx: &egui::Context) -> &Engine {
         if self.engine.is_none() {
             let log = self
@@ -328,6 +345,7 @@ impl App {
         self.engine.is_some() && (self.gateway.events.is_none() || self.any_active())
     }
 
+    /// Stop the engine, which ends any calls.
     fn end_engine(&mut self) {
         self.devices.attach(None);
         self.engine = None;
@@ -337,6 +355,7 @@ impl App {
         self.offer = None;
     }
 
+    /// Pass a command to the engine, if it is running.
     pub fn send(&self, command: Command) {
         if let Some(engine) = &self.engine {
             engine.send(command);
@@ -367,6 +386,7 @@ impl App {
         true
     }
 
+    /// End the call to one node.
     pub fn disconnect(&mut self, id: u32) {
         self.send(Command::Disconnect(id));
         if let Some(live) = self.live.get_mut(&id) {
@@ -374,6 +394,7 @@ impl App {
         }
     }
 
+    /// Connect every node shown.
     pub fn connect_all(&mut self, ctx: &egui::Context) {
         if self.cards.is_empty() && !self.gateway_mode() {
             let zoned = !self.config.zones.is_empty();
@@ -389,6 +410,7 @@ impl App {
         }
     }
 
+    /// End every call.
     pub fn disconnect_all(&mut self) {
         let ids: Vec<u32> = self.live.keys().copied().collect();
         for id in ids {
@@ -397,6 +419,7 @@ impl App {
         self.record("Disconnected");
     }
 
+    /// Whether any call is up or being made.
     pub fn any_active(&self) -> bool {
         self.live.values().any(Live::active)
     }
@@ -467,10 +490,12 @@ impl App {
         }
     }
 
+    /// Whether the app has taken the hardware.
     pub fn engaged(&self) -> bool {
         self.devices.shared.engaged.load(Ordering::SeqCst)
     }
 
+    /// Take or release the hardware.
     pub fn set_engaged(&mut self, on: bool) {
         self.devices.shared.engaged.store(on, Ordering::SeqCst);
         self.record(if on { "Hardware control on" } else { "Hardware control released" });
@@ -506,6 +531,7 @@ impl App {
         shared.linked.store(self.live.values().any(Live::connected), Ordering::SeqCst);
     }
 
+    /// Carry out a function asked for by a button.
     fn act(&mut self, ctx: &egui::Context, action: Action) {
         let step = |at: usize, count: usize, up: bool| (at + if up { 1 } else { count - 1 }) % count;
         match action {
@@ -547,6 +573,7 @@ impl App {
         }
     }
 
+    /// Load a node file's text.
     pub fn import(&mut self, text: &str) {
         if self.gateway_mode() {
             self.message = "Node files are for direct connections; the gateway supplies your nodes.".into();
@@ -563,6 +590,7 @@ impl App {
         }
     }
 
+    /// Read a node file from disk and load it.
     pub fn import_file(&mut self, path: &std::path::Path) {
         match std::fs::read_to_string(path) {
             Ok(text) => self.import(&text),
@@ -590,6 +618,7 @@ impl App {
         }
     }
 
+    /// Apply what the engine has reported since last frame.
     fn drain_updates(&mut self) {
         while let Some(update) = self.engine.as_ref().and_then(|e| e.updates.try_recv().ok()) {
             match update {
@@ -702,6 +731,7 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(wait));
     }
 
+    /// How a node's card should be coloured and labelled.
     pub fn condition(&self, id: u32) -> Condition {
         let Some(live) = self.live.get(&id) else { return Condition::Disconnected };
         match live.link {
@@ -713,6 +743,7 @@ impl App {
         }
     }
 
+    /// The colours of the current theme.
     pub fn palette(&self) -> Palette {
         Palette::new(self.config.high_contrast)
     }
@@ -731,6 +762,7 @@ impl App {
         }
     }
 
+    /// Write the settings if anything needs keeping.
     pub fn save(&mut self) {
         let key = self.selected.and_then(|id| self.card(id)).map(|c| {
             let server = &self.config.servers[c.server];
@@ -754,12 +786,14 @@ pub fn set_on_top(ctx: &egui::Context, on: bool) {
 }
 
 impl eframe::App for App {
+    /// Each frame, before drawing: take in link, engine and hardware events.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_link(ctx);
         self.drain_updates();
         self.hardware(ctx);
     }
 
+    /// Each frame: draw the main window and any other window that is open.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // Node files can be dropped on the window.

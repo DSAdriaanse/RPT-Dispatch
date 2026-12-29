@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One line of readable text per signaling datagram, for diagnostic logs.
 //!
 //! Login material (challenge, password hash, call token) is never written.
@@ -22,6 +25,7 @@ pub fn audio(datagram: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// One line describing a full frame.
 fn full(f: &Full) -> String {
     let (kind, name) = match f.kind {
         wire::DTMF => ("DTMF", format!("'{}'", f.subclass as char)),
@@ -49,6 +53,7 @@ fn full(f: &Full) -> String {
     line
 }
 
+/// The name of a control frame's type.
 fn control_name(sub: u8) -> String {
     match sub {
         1 => "HANGUP",
@@ -63,6 +68,7 @@ fn control_name(sub: u8) -> String {
     .into()
 }
 
+/// The name of an IAX frame's type.
 fn iax_name(sub: u8) -> String {
     const NAMES: [&str; 12] =
         ["NEW", "PING", "PONG", "ACK", "HANGUP", "REJECT", "ACCEPT", "AUTHREQ", "AUTHREP", "INVAL", "LAGRQ", "LAGRP"];
@@ -74,6 +80,7 @@ fn iax_name(sub: u8) -> String {
     }
 }
 
+/// The information elements of a frame, with secrets left out.
 fn elements(mut body: &[u8]) -> String {
     let mut out = String::new();
     while body.len() >= 2 {

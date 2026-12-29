@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Pages, sign-in and the administrator's requests.
 
 use std::collections::HashMap;
@@ -26,6 +29,7 @@ const LARGEST_LOGO: usize = 1024 * 1024;
 /// Open pages per user.
 const MAX_LIVE: usize = 4;
 
+/// One signed-in browser or app.
 struct SignIn {
     user: String,
     /// The password as it was; changing it ends the sign-in.
@@ -33,6 +37,7 @@ struct SignIn {
     since: Instant,
 }
 
+/// What every request handler shares.
 pub struct App {
     pub store: Store,
     /// One call to each node, shared by every page.
@@ -63,15 +68,18 @@ pub fn trunk_spec(server: &Server, node: &store::Node) -> TrunkSpec {
 }
 type Reply = Result<Json<Value>, (StatusCode, String)>;
 
+/// An error reply.
 fn refuse(status: StatusCode, why: &str) -> (StatusCode, String) {
     (status, why.to_string())
 }
 
+/// An error reply for a request that cannot be done.
 fn bad(why: String) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, why)
 }
 
 impl App {
+    /// Set up the shared state and place the calls to the nodes.
     pub fn new(store: Store, tls: bool) -> App {
         let app = App {
             trunks: Trunks::default(),
@@ -99,6 +107,7 @@ impl App {
         self.trunks.keep(keep);
     }
 
+    /// The session cookie's value.
     fn token(headers: &HeaderMap) -> Option<String> {
         let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
         cookies.split(';').find_map(|c| c.trim().strip_prefix("asld=")).map(String::from)
@@ -117,10 +126,12 @@ impl App {
         self.store.read(|d| d.user(name).filter(|u| !u.disabled && u.hash == hash).cloned())
     }
 
+    /// The signed-in user, or a refusal.
     fn user(&self, headers: &HeaderMap) -> Result<User, (StatusCode, String)> {
         self.signed_in(headers).ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "Sign in first"))
     }
 
+    /// The signed-in administrator, or a refusal.
     fn admin(&self, headers: &HeaderMap) -> Result<User, (StatusCode, String)> {
         let user = self.user(headers)?;
         if !user.admin || user.must_change {
@@ -140,10 +151,12 @@ impl App {
     }
 }
 
+/// A request header as text.
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
+/// Whether an address belongs to a private or local network.
 fn private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
@@ -200,6 +213,7 @@ macro_rules! page {
     };
 }
 
+/// Every address the gateway answers.
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", page!("text/html; charset=utf-8", "index.html"))
@@ -230,12 +244,14 @@ pub fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
+/// A sign-in request.
 #[derive(Deserialize)]
 struct Login {
     name: String,
     password: String,
 }
 
+/// The header that sets or clears the session cookie.
 fn cookie(app: &App, headers: &HeaderMap, token: &str) -> [(header::HeaderName, String); 1] {
     let secure = app.tls || header_text(headers, "x-forwarded-proto") == Some("https");
     let secure = if secure { "; Secure" } else { "" };
@@ -244,6 +260,7 @@ fn cookie(app: &App, headers: &HeaderMap, token: &str) -> [(header::HeaderName, 
     [(header::SET_COOKIE, value)]
 }
 
+/// Check a password and start a session, throttling repeated failures.
 async fn login(
     State(app): Shared,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -291,6 +308,7 @@ async fn login(
     Ok((cookie(&app, &headers, &token), Json(about(&user))).into_response())
 }
 
+/// End the session.
 async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
     if let Some(token) = App::token(&headers) {
         let ended = app.sessions.lock().unwrap().remove(&token);
@@ -301,15 +319,18 @@ async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
     (cookie(&app, &headers, ""), Json(json!({}))).into_response()
 }
 
+/// What a page is told about an account.
 fn about(user: &User) -> Value {
     json!({ "name": user.name, "callsign": user.callsign, "admin": user.admin, "mustChange": user.must_change })
 }
 
+/// A change to how long logs are kept.
 #[derive(Deserialize)]
 struct LogDays {
     days: u32,
 }
 
+/// Set how long logs are kept, and apply it at once.
 async fn set_log_days(State(app): Shared, headers: HeaderMap, Json(given): Json<LogDays>) -> Reply {
     let admin = app.admin(&headers)?;
     let days = given.days.min(3650);
@@ -324,16 +345,19 @@ async fn set_log_days(State(app): Shared, headers: HeaderMap, Json(given): Json<
     Ok(Json(json!({})))
 }
 
+/// Who is signed in.
 async fn me(State(app): Shared, headers: HeaderMap) -> Reply {
     Ok(Json(about(&app.user(&headers)?)))
 }
 
+/// A password change request.
 #[derive(Deserialize)]
 struct Change {
     old: String,
     new: String,
 }
 
+/// Whether a new password is acceptable.
 fn check_password(password: &str) -> Result<(), (StatusCode, String)> {
     if password.len() < store::MIN_PASSWORD {
         return Err(bad(format!("Use at least {} characters", store::MIN_PASSWORD)));
@@ -341,6 +365,7 @@ fn check_password(password: &str) -> Result<(), (StatusCode, String)> {
     Ok(())
 }
 
+/// Change the signed-in user's password.
 async fn password(
     State(app): Shared,
     headers: HeaderMap,
@@ -410,17 +435,20 @@ async fn overview(State(app): Shared, headers: HeaderMap) -> Reply {
     })))
 }
 
+/// Servers and zones as edited under Administration.
 #[derive(Deserialize)]
 struct Setup {
     servers: Vec<Server>,
     zones: Vec<Zone>,
 }
 
+/// Apply new settings: update the calls and have open consoles reconnect.
 fn reload_pages(app: &App) {
     app.connect_nodes();
     app.revision.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Save servers and zones. Blank passwords keep what was there.
 async fn setup(State(app): Shared, headers: HeaderMap, Json(mut new): Json<Setup>) -> Reply {
     let admin = app.admin(&headers)?;
     app.store
@@ -452,11 +480,13 @@ async fn setup(State(app): Shared, headers: HeaderMap, Json(mut new): Json<Setup
     Ok(Json(json!({})))
 }
 
+/// A node file to import.
 #[derive(Deserialize)]
 struct Import {
     text: String,
 }
 
+/// Load a node file exported by the desktop app.
 async fn import(State(app): Shared, headers: HeaderMap, Json(given): Json<Import>) -> Reply {
     let admin = app.admin(&headers)?;
     let count = app.store.change(|d: &mut Data| d.import(&given.text)).map_err(bad)?;
@@ -465,6 +495,7 @@ async fn import(State(app): Shared, headers: HeaderMap, Json(given): Json<Import
     Ok(Json(json!({ "nodes": count })))
 }
 
+/// A user as edited under Administration.
 #[derive(Deserialize)]
 struct Edit {
     name: String,
@@ -483,6 +514,7 @@ struct Edit {
     access: std::collections::BTreeMap<String, store::Access>,
 }
 
+/// Add or change a user.
 async fn save_user(State(app): Shared, headers: HeaderMap, Json(edit): Json<Edit>) -> Reply {
     let admin = app.admin(&headers)?;
     let name = edit.name.trim().to_ascii_lowercase();
@@ -521,6 +553,7 @@ async fn save_user(State(app): Shared, headers: HeaderMap, Json(edit): Json<Edit
     Ok(Json(json!({})))
 }
 
+/// Remove a user.
 async fn delete_user(State(app): Shared, headers: HeaderMap, Path(name): Path<String>) -> Reply {
     let admin = app.admin(&headers)?;
     app.store
@@ -550,6 +583,7 @@ async fn brand(State(app): Shared) -> Json<Value> {
     }))
 }
 
+/// The uploaded logo.
 async fn logo(State(app): Shared) -> Response {
     match app.store.logo() {
         Some((kind, bytes)) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
@@ -569,22 +603,26 @@ async fn manifest(State(app): Shared) -> Response {
     ([(header::CONTENT_TYPE, "application/manifest+json")], body.to_string()).into_response()
 }
 
+/// The home screen icon.
 async fn icon(State(app): Shared) -> Response {
     let bytes = app.store.icon().unwrap_or_else(|| include_bytes!("../web/icon.png").to_vec());
     ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
 }
 
+/// Replace the home screen icon.
 async fn set_icon(State(app): Shared, headers: HeaderMap, body: Bytes) -> Reply {
     app.admin(&headers)?;
     app.store.set_icon(&body).map_err(bad)?;
     Ok(Json(json!({})))
 }
 
+/// A new name for the pages.
 #[derive(Deserialize)]
 struct Brand {
     name: String,
 }
 
+/// Change the name shown.
 async fn set_brand(State(app): Shared, headers: HeaderMap, Json(given): Json<Brand>) -> Reply {
     let admin = app.admin(&headers)?;
     let name: String = given.name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
@@ -598,6 +636,7 @@ async fn set_brand(State(app): Shared, headers: HeaderMap, Json(given): Json<Bra
     Ok(Json(json!({})))
 }
 
+/// Replace the logo.
 async fn set_logo(State(app): Shared, headers: HeaderMap, body: Bytes) -> Reply {
     let admin = app.admin(&headers)?;
     app.store.set_logo(Some(&body)).map_err(bad)?;
@@ -605,6 +644,7 @@ async fn set_logo(State(app): Shared, headers: HeaderMap, body: Bytes) -> Reply 
     Ok(Json(json!({})))
 }
 
+/// Remove the logo.
 async fn remove_logo(State(app): Shared, headers: HeaderMap) -> Reply {
     let admin = app.admin(&headers)?;
     app.store.set_logo(None).map_err(bad)?;
@@ -612,6 +652,7 @@ async fn remove_logo(State(app): Shared, headers: HeaderMap) -> Reply {
     Ok(Json(json!({})))
 }
 
+/// Open a console's live connection.
 async fn socket(
     State(app): Shared,
     headers: HeaderMap,

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Buttons on game controllers, button boxes and foot switches.
 //!
 //! Each system is asked in the way that keeps reporting while another window
@@ -8,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Button numbers from here up are the directions of a hat or D-pad.
 const HAT: u32 = 1 << 24;
 
+/// One button on one controller.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Button {
     pub device: String,
@@ -51,6 +55,7 @@ impl Pads {
     }
 }
 
+/// Work out which buttons have newly been pressed, ignoring any already held.
 fn fresh(
     stale: &mut BTreeMap<usize, BTreeSet<u32>>,
     devices: &BTreeMap<usize, Device>,
@@ -170,6 +175,7 @@ mod system {
         looked: Option<Instant>,
     }
 
+    /// The buttons now down on one controller, or `None` if it is not there.
     fn read(id: usize) -> Option<BTreeSet<u32>> {
         // SAFETY: a plain structure of integers, sized as the call expects.
         let mut info: JOYINFOEX = unsafe { std::mem::zeroed() };
@@ -195,6 +201,7 @@ mod system {
         Some(held)
     }
 
+    /// The controller's product name.
     fn name(id: usize) -> String {
         // SAFETY: a plain structure of integers.
         let mut caps: JOYCAPSW = unsafe { std::mem::zeroed() };

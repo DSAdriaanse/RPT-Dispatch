@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Diagnostic log: every signaling frame, and audio summed up by the second.
 
 use std::fs::File;
@@ -7,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use asld_core::{describe, ulaw};
 
+/// The optional diagnostic log of signalling, with summaries of audio.
 pub struct Log {
     file: Option<LineWriter<File>>,
     start: Instant,
@@ -18,18 +22,21 @@ pub struct Log {
 }
 
 impl Log {
+    /// Start a log at `path`, or one that records nothing.
     pub fn open(path: Option<&Path>) -> io::Result<Self> {
         let file = path.map(File::create).transpose()?.map(LineWriter::new);
         let now = Instant::now();
         Ok(Log { file, start: now, audio: None, last_audio: now, tag: String::new() })
     }
 
+    /// Name the node that following lines belong to.
     pub fn set_tag(&mut self, tag: &str) {
         if self.file.is_some() && self.tag != tag {
             self.tag = tag.to_string();
         }
     }
 
+    /// Add a line.
     pub fn note(&mut self, text: &str) {
         let t = self.start.elapsed().as_secs_f32();
         if let Some(f) = &mut self.file {
@@ -39,6 +46,7 @@ impl Log {
         }
     }
 
+    /// Record a datagram received.
     pub fn received(&mut self, datagram: &[u8]) {
         if self.file.is_none() {
             return;
@@ -59,6 +67,7 @@ impl Log {
         }
     }
 
+    /// Record a datagram sent.
     pub fn sent(&mut self, datagram: &[u8]) {
         if self.file.is_none() {
             return;

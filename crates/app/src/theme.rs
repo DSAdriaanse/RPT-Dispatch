@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A dark slate look matching the Priority Watch console, and a light
 //! high-contrast one. Color marks state only, and every state also has a word.
 
@@ -5,6 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle};
 
+/// The states a node can be shown in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Condition {
     Disconnected,
@@ -15,6 +19,7 @@ pub enum Condition {
 }
 
 impl Condition {
+    /// The word shown for the state.
     pub fn word(self) -> &'static str {
         match self {
             Condition::Disconnected => "DISCONNECTED",
@@ -34,6 +39,7 @@ pub struct Tint {
     pub text: Color32,
 }
 
+/// Every colour the interface uses.
 pub struct Palette {
     pub page: Color32,
     pub header: Color32,
@@ -53,6 +59,7 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 impl Palette {
+    /// The dark theme, or the light high contrast one.
     pub fn new(high_contrast: bool) -> Self {
         if high_contrast {
             Palette {
@@ -85,6 +92,7 @@ impl Palette {
         }
     }
 
+    /// Fill, border and text colours for a node in this state.
     pub fn tint(&self, condition: Condition) -> Tint {
         // Dark: fill, border, text. Light: the same, strong enough for daylight.
         let (dark, light) = match condition {
@@ -99,6 +107,7 @@ impl Palette {
     }
 }
 
+/// The bolder of the two bundled fonts.
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
@@ -118,6 +127,7 @@ pub fn fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Apply a theme to the whole interface.
 pub fn apply(ctx: &egui::Context, high_contrast: bool) {
     let p = Palette::new(high_contrast);
     let theme = if high_contrast { egui::Theme::Light } else { egui::Theme::Dark };

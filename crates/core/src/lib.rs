@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 David Adriaanse, K6DSA
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! ASL Dispatch core: a small sans-io IAX2 client for one call to one node.
 //!
 //! No sockets, threads or audio devices live here, so the same code can sit
