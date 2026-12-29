@@ -9,5 +9,6 @@ default = ["audio"]
 audio = ["asld-client/audio"]
 
 [dependencies]
+asld-core = { path = "../core" }
 asld-client = { path = "../client", default-features = false }
 rpassword = "7"

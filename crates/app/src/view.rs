@@ -52,6 +52,7 @@ fn top(app: &mut App, ui: &mut egui::Ui) {
             let name = if app.gateway_mode() && !brand.is_empty() { brand } else { "ASL Dispatch" };
             ui.label(RichText::new(name).font(semibold(16.0)).color(p.text));
             let kind = if app.gateway_mode() { "VIA GATEWAY" } else { "NODE CONSOLE" };
+            let kind = format!("{kind} · v{}", asld_core::VERSION);
             ui.label(RichText::new(kind).size(11.0).color(p.muted));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -357,7 +358,21 @@ fn zone_picker(app: &mut App, ui: &mut egui::Ui, width: f32) {
     app.set_zone(&ctx, zone);
 }
 
+/// The author's line, under the start screens.
+pub fn credit_line(app: &App, ui: &mut egui::Ui) {
+    let p = app.palette();
+    ui.add_space(18.0);
+    for line in [asld_core::COPYRIGHT, asld_core::VIBE, "GNU GPL v3 or later, with no warranty"] {
+        ui.label(RichText::new(line).size(11.0).color(p.muted));
+    }
+}
+
 fn empty(app: &mut App, ui: &mut egui::Ui) {
+    start_screen(app, ui);
+    ui.vertical_centered(|ui| credit_line(app, ui));
+}
+
+fn start_screen(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette();
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {

@@ -53,14 +53,27 @@ theme();
 
 let me = null;
 let brand = { name: 'ASL Dispatch', logo: false };
+// Version and credits, as the gateway reports them.
+let program = {};
 
 export async function loadBrand() {
   const given = await api('GET', '/api/brand').catch(() => ({ name: '', logo: false }));
   brand = { name: given.name || 'ASL Dispatch', logo: given.logo };
+  program = given;
   document.title = brand.name;
   if (brand.logo) document.querySelector('link[rel=icon]').href = '/logo';
 }
 const logo = (kind) => (brand.logo ? el('img', { class: kind, src: '/logo', alt: '' }) : null);
+
+// ---- credits ----
+// Shown wherever there is room: version, author, and the notice the GPL asks for.
+export function credits() {
+  if (!program.version) return null;
+  return el('div', { class: 'credits' },
+    el('div', {}, `ASL Dispatch ${program.build}`),
+    el('div', {}, `${program.copyright}. ${program.vibe}.`),
+    el('div', {}, `${program.license} `, el('a', { href: program.source, target: '_blank', rel: 'noopener' }, 'Source and licence')));
+}
 
 // ---- sign in ----
 function loginPage(message = '') {
@@ -77,7 +90,7 @@ function loginPage(message = '') {
         else start();
       } catch (x) { error.textContent = x.message; }
     },
-  }, logo('logo'), el('h1', {}, brand.name), name, password, el('button', { class: 'on' }, 'Sign in'), error));
+  }, logo('logo'), el('h1', {}, brand.name), name, password, el('button', { class: 'on' }, 'Sign in'), error, credits()));
   name.focus();
 }
 
@@ -103,14 +116,12 @@ function passwordPage(old, back) {
 
 // A click is needed before a browser will play or record anything.
 function start() {
-  const shown = el('p', { class: 'muted' });
   root.replaceChildren(el('div', { class: 'center' },
     logo('logo'), el('h1', {}, brand.name), el('p', { class: 'muted' }, `Signed in as ${me.name}.`),
     el('button', { class: 'on', onclick: () => console_() }, 'Open console'),
     me.admin ? el('button', { onclick: () => adminPage(root, async () => { await loadBrand(); start(); }) }, 'Administration') : null,
     el('button', { onclick: () => passwordPage(null, start) }, 'Change password'),
-    el('button', { onclick: signOut }, 'Sign out'), shown));
-  api('GET', '/api/version').then(({ version }) => { shown.textContent = `Version ${version}`; }).catch(() => {});
+    el('button', { onclick: signOut }, 'Sign out'), credits()));
 }
 
 async function signOut() {
@@ -716,7 +727,7 @@ function settings() {
     el('h2', {}, 'Hardware'), el('div', { class: 'form' },
       field('Input', 'input', { off: 'None', rc28: 'Icom RC-28', controller: 'Game controller', keyboard: 'Space bar' },
         () => { state.learning = false; engage(false); })),
-    hardware);
+    hardware, credits());
 }
 
 let dragging = false;
@@ -735,7 +746,7 @@ function render() {
   root.replaceChildren(
     el('header', {},
       el('div', { class: 'row' }, logo('mark'),
-        el('div', { class: 'grow' }, el('h1', {}, brand.name), el('small', {}, `WEB CONSOLE · ${me.name.toUpperCase()}`)),
+        el('div', { class: 'grow' }, el('h1', {}, brand.name), el('small', {}, `WEB CONSOLE · ${me.name.toUpperCase()} · v${program.version}`)),
         me.admin && shown.length
           ? el('button', { class: 'on', onclick: () => link(shown, allOff) }, allOff ? 'Connect all' : 'Disconnect all')
           : null),

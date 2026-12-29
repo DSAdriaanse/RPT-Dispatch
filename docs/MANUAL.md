@@ -382,3 +382,12 @@ needs hairpin NAT or a local DNS entry.
 | `nginx -t` cannot load a certificate | The file does not exist yet. Start with the port 80 site above |
 | "The default password works only from the gateway's own network" | Sign in locally and change it |
 | A user cannot talk | Their level for that node, and whether someone else is talking |
+
+## Credits and licence
+
+Copyright © 2026 David Adriaanse, K6DSA. Vibe coded with Claude.
+
+ASL Dispatch is free software: you can redistribute it and modify it under the
+terms of the GNU General Public License, version 3 or later, as published by the
+Free Software Foundation. It comes with no warranty, without even the implied
+warranty of merchantability or fitness for a particular purpose.

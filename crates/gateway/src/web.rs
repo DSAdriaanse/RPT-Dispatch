@@ -212,7 +212,6 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/me", get(me))
         .route("/api/password", post(password))
         .route("/api/admin", get(overview))
-        .route("/api/version", get(version))
         .route("/api/admin/logs", put(set_log_days))
         .route("/api/admin/setup", put(setup))
         .route("/api/admin/import", post(import))
@@ -304,11 +303,6 @@ async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
 
 fn about(user: &User) -> Value {
     json!({ "name": user.name, "callsign": user.callsign, "admin": user.admin, "mustChange": user.must_change })
-}
-
-async fn version(State(app): Shared, headers: HeaderMap) -> Reply {
-    app.user(&headers)?;
-    Ok(Json(json!({ "version": asld_core::build() })))
 }
 
 #[derive(Deserialize)]
@@ -544,7 +538,16 @@ async fn delete_user(State(app): Shared, headers: HeaderMap, Path(name): Path<St
 
 /// The name and logo, which the sign-in page needs before anyone is known.
 async fn brand(State(app): Shared) -> Json<Value> {
-    Json(json!({ "name": app.store.read(|d| d.brand.clone()), "logo": app.store.logo().is_some() }))
+    Json(json!({
+        "name": app.store.read(|d| d.brand.clone()),
+        "logo": app.store.logo().is_some(),
+        "version": asld_core::VERSION,
+        "build": asld_core::build(),
+        "copyright": asld_core::COPYRIGHT,
+        "vibe": asld_core::VIBE,
+        "license": asld_core::LICENSE_NOTE,
+        "source": asld_core::SOURCE,
+    }))
 }
 
 async fn logo(State(app): Shared) -> Response {

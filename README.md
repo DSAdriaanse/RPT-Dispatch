@@ -153,3 +153,12 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 ```
+
+## Credits and licence
+
+Copyright © 2026 David Adriaanse, K6DSA. Vibe coded with Claude.
+
+ASL Dispatch is free software: you can redistribute it and modify it under the
+terms of the GNU General Public License, version 3 or later, as published by the
+Free Software Foundation. It comes with no warranty, without even the implied
+warranty of merchantability or fitness for a particular purpose.

@@ -1,10 +1,9 @@
 // Administration: node servers, zones, users and the record of activity.
-import { api, el } from '/app.js';
+import { api, credits, el } from '/app.js';
 
 export async function adminPage(root, back, tab = 'users', note = '') {
   let data;
-  let version;
-  try { [data, { version }] = await Promise.all([api('GET', '/api/admin'), api('GET', '/api/version')]); } catch (x) { alert(x.message); back(); return; }
+  try { data = await api('GET', '/api/admin'); } catch (x) { alert(x.message); back(); return; }
   const message = el('p', { class: 'muted' }, note);
   const show = (next, text) => adminPage(root, back, next, text);
   const attempt = async (run, next, done) => {
@@ -15,10 +14,9 @@ export async function adminPage(root, back, tab = 'users', note = '') {
   root.replaceChildren(
     el('header', {}, el('div', { class: 'row' }, el('h1', { class: 'grow' }, 'Administration'), el('button', { onclick: back }, 'Done'))),
     el('main', { class: 'wide' },
-      el('p', { class: 'muted' }, `Gateway ${version}`),
       el('div', { class: 'tabs' }, Object.entries(tabs).map(([key, label]) =>
         el('button', { class: key === tab ? 'on' : '', onclick: () => show(key) }, label))),
-      message, body));
+      message, body, credits()));
 }
 
 const input = (value, attrs = {}) => el('input', { value: value ?? '', ...attrs });

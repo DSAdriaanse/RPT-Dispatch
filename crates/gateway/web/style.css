@@ -115,3 +115,7 @@ img.logo { display: block; max-height: 96px; max-width: 100%; margin: 0 auto 12p
   .zones { gap: 6px; }
   .zones button { padding-left: 9px; padding-right: 9px; }
 }
+
+/* Version and credit lines. */
+.credits { display: block; margin-top: 18px; color: var(--muted); font-size: 11px; text-align: center; }
+.credits a { color: inherit; }

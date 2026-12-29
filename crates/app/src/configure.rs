@@ -769,7 +769,6 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         set_on_top(ui.ctx(), app.config.always_on_top);
         changed = true;
     }
-    note(ui, &p, &format!("Version {}", asld_core::build()));
     heading(ui, &p, "Scan");
     let c = &mut app.config;
     let mut mode = (c.scan_stop, c.scan_timed);
@@ -805,9 +804,20 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         changed |= ui.radio_value(&mut app.config.follow, mode, name).changed();
     }
     note(ui, &p, "Transmit never moves while the talk button is held.");
+    about(ui, &p);
     if changed {
         app.apply();
     }
+}
+
+/// Version, author and licence, as the GPL asks an interactive program to show.
+fn about(ui: &mut egui::Ui, p: &Palette) {
+    ui.add_space(10.0);
+    heading(ui, p, "About");
+    note(ui, p, &format!("ASL Dispatch {}", asld_core::build()));
+    note(ui, p, &format!("{}. {}.", asld_core::COPYRIGHT, asld_core::VIBE));
+    note(ui, p, asld_core::LICENSE_NOTE);
+    ui.hyperlink_to("Source and licence", asld_core::SOURCE);
 }
 
 fn log(app: &mut App, ui: &mut egui::Ui) {

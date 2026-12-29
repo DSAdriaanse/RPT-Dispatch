@@ -48,8 +48,12 @@ fn parse() -> Option<Args> {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--version") {
+        println!("asld-cli {}\n{}", asld_core::build(), asld_core::about());
+        return;
+    }
     let Some(args) = parse() else {
-        eprintln!("{USAGE}");
+        eprintln!("asld-cli {}\n{}\n\n{USAGE}", asld_core::build(), asld_core::about());
         std::process::exit(2);
     };
     if let Err(e) = run(args) {
@@ -64,6 +68,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => rpassword::prompt_password("IAX password: ")?,
     };
     let node = args.node.clone();
+    println!("asld-cli {}. {}. {}.", asld_core::VERSION, asld_core::COPYRIGHT, asld_core::VIBE);
     println!("Connecting to node {node} at {}:{} ...", args.host, args.port);
     let options =
         Options { talk_permit: false, talk_deny: false, courtesy: false, mute_all: false, ..Options::default() };

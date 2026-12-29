@@ -64,7 +64,7 @@ fn arguments() -> Result<Args, String> {
             "--reset-admin" => args.reset_admin = true,
             "--record-audio" => args.record_audio = true,
             "--version" => {
-                println!("asld-gateway {}", asld_core::build());
+                println!("asld-gateway {}\n{}", asld_core::build(), asld_core::about());
                 std::process::exit(0);
             }
             "--import" => args.import = Some(value()?.into()),
@@ -162,7 +162,7 @@ async fn run(args: Args) -> Result<(), String> {
 
     let scheme = if args.http { "http" } else { "https" };
     let port = args.listen.port();
-    println!("ASL Dispatch gateway {}", asld_core::build());
+    println!("ASL Dispatch gateway {}\n{}\n", asld_core::build(), asld_core::about());
     if args.record_audio {
         println!("Recording audio to the settings folder. Tell your users.");
     }
@@ -210,7 +210,7 @@ async fn main() {
     fine_timer();
     let result = match arguments() {
         Ok(args) => run(args).await,
-        Err(text) => Err(text),
+        Err(text) => Err(format!("asld-gateway {}\n{}\n\n{text}", asld_core::build(), asld_core::about())),
     };
     if let Err(why) = result {
         eprintln!("{why}");
