@@ -1,4 +1,5 @@
-# Push a tag such as v0.9.0-beta.1 to publish that version.
+# Push a tag such as v0.9.0-beta.1, or publish a release with that new tag on
+# GitHub, to build and attach that version.
 name: release
 on:
   push:
@@ -54,6 +55,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -67,4 +70,11 @@ jobs:
           (cd out && sha256sum * > SHA256SUMS.txt)
           extra=""
           case "$GITHUB_REF_NAME" in *-*) extra=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" out/* $extra --title "ASL Dispatch $GITHUB_REF_NAME" --notes-file docs/RELEASE_NOTES.md
+          title="ASL Dispatch $GITHUB_REF_NAME"
+          # Publishing from GitHub's Releases page makes the release before this runs.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file docs/RELEASE_NOTES.md ${extra:-}
+          else
+            gh release create "$GITHUB_REF_NAME" out/* $extra --title "$title" --notes-file docs/RELEASE_NOTES.md
+          fi
