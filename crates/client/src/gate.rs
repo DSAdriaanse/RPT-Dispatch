@@ -4,7 +4,9 @@
 //! The one path from a push-to-talk input to the transmitter.
 //!
 //! Any doubt (lost connection, a hold that stops being confirmed, the time-out)
-//! unkeys and stays unkeyed until the input is released and pressed again.
+//! unkeys. It stays unkeyed until the input is released and pressed again,
+//! except that a hold confirmed across a network may resume (see
+//! `resume_after_gaps`).
 
 use std::time::{Duration, Instant};
 
@@ -24,12 +26,44 @@ pub struct Gate {
     confirm_by: Option<Instant>,
     keyed_since: Option<Instant>,
     locked: bool,
+    /// Whether an unconfirmed hold may come back without a fresh press.
+    resumes: bool,
+    /// Unkeyed for want of confirmation, and able to come back.
+    waiting: bool,
+    /// The hold has just been dropped and nobody has been told.
+    dropped: bool,
 }
 
 impl Gate {
     /// A gate with this time-out.
     pub fn new(timeout: Duration) -> Self {
-        Gate { timeout, pressed: false, confirm_by: None, keyed_since: None, locked: false }
+        Gate {
+            timeout,
+            pressed: false,
+            confirm_by: None,
+            keyed_since: None,
+            locked: false,
+            resumes: false,
+            waiting: false,
+            dropped: false,
+        }
+    }
+
+    /// For a button on the far side of a network. A gap in its confirmations
+    /// still unkeys, but keys up again if they return before it is let go.
+    /// The time-out keeps counting from the first key-up.
+    pub fn resume_after_gaps(&mut self) {
+        self.resumes = true;
+    }
+
+    /// Whether a gap has unkeyed a hold that may yet come back.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// True once for each time a gap unkeys a hold that may come back.
+    pub fn take_drop(&mut self) -> bool {
+        std::mem::take(&mut self.dropped)
     }
 
     /// The limit for the next transmission.
@@ -43,6 +77,7 @@ impl Gate {
         self.expire(now);
         if !self.locked {
             self.pressed = true;
+            self.waiting = false;
             self.confirm_by = confirm_within.map(|d| now + d);
         }
     }
@@ -53,6 +88,7 @@ impl Gate {
         self.locked = false;
         self.confirm_by = None;
         self.keyed_since = None;
+        self.waiting = false;
     }
 
     /// Whether push to talk is held.
@@ -78,10 +114,15 @@ impl Gate {
         State { keyed: true, timed_out: false }
     }
 
-    /// Lock if a hold that needs confirming has gone unconfirmed.
-    fn expire(&mut self, now: Instant) {
+    /// Unkey if a hold that needs confirming has gone unconfirmed.
+    pub fn expire(&mut self, now: Instant) {
         if self.pressed && self.confirm_by.is_some_and(|t| now > t) {
-            self.lock();
+            if self.resumes {
+                (self.pressed, self.confirm_by) = (false, None);
+                (self.waiting, self.dropped) = (true, true);
+            } else {
+                self.lock();
+            }
         }
     }
 
@@ -90,6 +131,7 @@ impl Gate {
         self.pressed = false;
         self.locked = true;
         self.keyed_since = None;
+        self.waiting = false;
     }
 }
 
@@ -141,6 +183,23 @@ mod tests {
         g.press(t, HOLD);
         g.press(t + ms(2000), HOLD);
         assert!(!g.poll(t + ms(2000), true).keyed);
+    }
+
+    #[test]
+    fn a_networked_hold_resumes_after_a_gap_but_keeps_its_time_out() {
+        let (mut g, t) = (Gate::new(ms(3000)), Instant::now());
+        g.resume_after_gaps();
+        g.press(t, HOLD);
+        assert!(g.poll(t, true).keyed);
+        assert!(!g.poll(t + ms(800), true).keyed);
+        assert!(g.is_waiting() && g.take_drop() && !g.take_drop());
+        g.press(t + ms(900), HOLD);
+        assert!(g.poll(t + ms(900), true).keyed);
+        g.press(t + ms(2900), HOLD);
+        g.press(t + ms(3000), HOLD);
+        assert!(g.poll(t + ms(3000), true).timed_out, "counted from the first key-up");
+        g.press(t + ms(3100), HOLD);
+        assert!(!g.poll(t + ms(3100), true).keyed);
     }
 
     #[test]

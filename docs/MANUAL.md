@@ -145,6 +145,11 @@ Wait for the talk permit tone in the desktop app, and use a headset if you can.
 A repeater has a time-out timer: if you hold too long you are unkeyed, and must
 release and press again.
 
+Through a gateway, the gateway unkeys you if it stops hearing from your button
+for half a second, so a stalled network cannot hold a repeater keyed. If you are
+still holding the button when the signal returns, it keys up again. What you said
+during the gap may be lost, so repeat it.
+
 ### Scan
 
 Press **SCAN** to hear one node at a time from those marked Scan. The TX node

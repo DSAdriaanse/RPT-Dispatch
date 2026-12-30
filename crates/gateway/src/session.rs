@@ -11,7 +11,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use asld_client::{Command, Engine, Follow, Link, Mdc, Meters, NodeSpec, Options, Resume, Start, TrunkSpec, Update};
+use asld_client::{
+    Command, Engine, Follow, Link, Mdc, Meters, NodeSpec, Options, Resume, Start, TrunkSpec, Update, PTT_LOST,
+};
 use asld_core::ulaw;
 use axum::extract::ws::{Message, WebSocket};
 use serde::Deserialize;
@@ -275,6 +277,8 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                 while let Ok(update) = engine.updates.try_recv() {
                     match &update {
                         Update::Selected(id) => selected = Some(*id),
+                        // Worth a line: it says whose network is stalling.
+                        Update::Notice(text) if text == PTT_LOST => app.store.log(&user.name, text),
                         Update::Transmit(id) => {
                             let node = id.or(sending).and_then(|id| specs.get(&id));
                             if let Some(node) = node {
@@ -307,6 +311,11 @@ pub async fn run(app: Arc<App>, user: User, mut socket: WebSocket) {
                                     }
                                 };
                                 app.store.log(&user.name, &format!("{what} on {} {}", node.config.node, node.label));
+                                // A resumed transmission is measured by itself.
+                                if id.is_none() {
+                                    mic.clear();
+                                    longest_wait = Duration::ZERO;
+                                }
                             }
                             sending = *id;
                         }

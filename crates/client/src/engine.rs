@@ -212,6 +212,10 @@ impl Engine {
                 None => Audio::open(start.tone, start.mic.as_deref(), start.speaker.as_deref()),
             };
             let mut worker = Worker::new(start, audio, command_rx, report);
+            // Far-away buttons are confirmed over a network, which can stall.
+            if remote.is_some() {
+                worker.gate.resume_after_gaps();
+            }
             worker.shared = shared;
             worker.run();
             let _ = done_tx.send(());
@@ -278,6 +282,9 @@ fn passes(options: &Options, selected: Option<u32>, scanning: Option<u32>, id: u
         !options.solo || selected == Some(id)
     }
 }
+
+/// The notice given when a remote push to talk goes quiet and is unkeyed.
+pub const PTT_LOST: &str = "Signal lost: unkeyed until it returns";
 
 /// Hardware PTT unkeys unless confirmed this often.
 const HARDWARE_HOLD: Duration = Duration::from_millis(500);
@@ -591,6 +598,24 @@ impl Worker {
                 (self.report)(Update::Denied(why));
             }
         }
+        // Back after a gap: someone else may have started talking meanwhile.
+        self.gate.expire(now);
+        if !fresh && !self.denied && self.gate.is_waiting() {
+            let taken = self.selected.and_then(|id| self.nodes.get(&id)).and_then(|n| match &n.state {
+                State::Active(a) => match &a.wire {
+                    Wire::Shared(member) => {
+                        member.claim().err().map(|who| format!("{} is in use by {who}", n.spec.label))
+                    }
+                    Wire::Own { .. } => None,
+                },
+                _ => None,
+            });
+            if let Some(why) = taken {
+                self.denied = true;
+                self.audio.set_deny(self.start.options.talk_deny);
+                (self.report)(Update::Denied(why));
+            }
+        }
         if !self.denied {
             self.gate.press(now, confirm);
         }
@@ -639,6 +664,10 @@ impl Worker {
             }
         }
         let gate = self.gate.poll(now, up);
+        if self.gate.take_drop() {
+            self.log.note("** push to talk went quiet");
+            (self.report)(Update::Notice(PTT_LOST.into()));
+        }
         if gate.timed_out {
             self.log.note("** time-out");
             (self.report)(Update::TimedOut);
